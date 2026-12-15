@@ -1,0 +1,5 @@
+# readalong-studio: use Python 3.10 to 3.13 (3.12 recommended)
+openai-whisper   # Tabs 1, 4, and exact timing in Tab 5
+pillow           # Tab 1 transcript video
+kokoro-onnx      # Tab 5 voices
+soundfile        # Tab 5 audio files

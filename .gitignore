@@ -1,0 +1,22 @@
+# Kokoro model files (large, download them once - see README)
+models/
+*.onnx
+voices-v1.0.bin
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Test books and output made by the app
+*.epub
+*.m4b
+*_text/
+*_chapters/
+chapters.txt
+*.part.mp3
+
+# OS files
+.DS_Store
+Thumbs.db

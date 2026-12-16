@@ -43,7 +43,7 @@ if hasattr(sys.stdout, "reconfigure"):
 # ---- Transcription settings ----
 MODEL = "small"                # tiny, base, small, medium, large (bigger = slower, more accurate)
 LANGUAGE = "en"
-HIGHLIGHT_COLOR = "#33AAFF"    # current word in the .srt files (sky blue)
+HIGHLIGHT_COLOR = "#F3F0FF"    # current word in the .srt files (sky blue)
 WORDS_PER_SUBTITLE = 6         # words on each subtitle line in the .srt files
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm"}
@@ -76,9 +76,9 @@ WORDS_PER_LINE = 7             # maximum words on each line
 READING_TOP = int(VIDEO_HEIGHT * 0.25)   # height of the first line on screen
 SCROLL_TIME = 0.4              # seconds for the page to move up one line
 SCROLL_STEPS = 8               # pictures used for each smooth scroll
-SPOKEN_COLOR = (215, 225, 240)     # words already spoken: soft white
+SPOKEN_COLOR = (100, 92, 187)     # words already spoken: soft white
 CURRENT_COLOR = (51, 170, 255)     # word being spoken: sky blue
-UNSPOKEN_COLOR = (70, 80, 100)     # words not spoken yet: dim blue-gray
+UNSPOKEN_COLOR = (191, 172, 226)     # words not spoken yet: dim blue-gray
 
 # ---- Chapter cutting ----
 CHAPTER_FILE_NAME = "chapters.txt"

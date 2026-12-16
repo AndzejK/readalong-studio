@@ -83,6 +83,47 @@ Then follow [What You Need First](#what-you-need-first-one-time-only). The Kokor
 
 ## What You Need First (one time only)
 
+### Pre-check: what do you already have?
+
+Run these checks first. If an item is already there, skip its step below.
+
+**Windows (PowerShell)**
+```powershell
+py --list                       # 1. Python: look for 3.12 (3.10-3.13 also work)
+py -3.12 -m tkinter             # 1. Window support: a small test window should open
+ffmpeg -version                 # 2. ffmpeg
+ffprobe -version                # 2. ffprobe
+Test-Path $HOME\venvs\readalong-env                     # 3. venv exists? (True/False)
+& $HOME\venvs\readalong-env\Scripts\python.exe -m pip show openai-whisper pillow kokoro-onnx soundfile   # 3. packages installed?
+Get-ChildItem $HOME\Documents\edu\readalong-studio\models   # 4. Kokoro voice files
+```
+
+**macOS**
+```bash
+python3.12 --version            # 1. Python
+python3.12 -m tkinter           # 1. Window support: a small test window should open
+ffmpeg -version                 # 2. ffmpeg
+ffprobe -version                # 2. ffprobe
+ls ~/venvs/readalong-env        # 3. venv exists?
+~/venvs/readalong-env/bin/python -m pip show openai-whisper pillow kokoro-onnx soundfile   # 3. packages installed?
+ls -lh ~/Documents/edu/readalong-studio/models          # 4. Kokoro voice files
+```
+
+| Check | Ready if you see | If not |
+|---|---|---|
+| Python | `3.12` in the list, or `Python 3.12.x` | Do step 1. Only `3.14` or newer? Install 3.12 too. You can keep both. |
+| Window support | A small test window opens | Do step 1 (see the tkinter note there). |
+| ffmpeg / ffprobe | A version number for both | Do step 2. |
+| venv | `True` (Windows) or a list of folders (macOS) | Do step 3. |
+| Packages | Details for all 4 packages | `Package(s) not found`: turn on the venv and run only the `pip install` line from step 3. Packages are installed per venv (see the note below). |
+| Voice files | `kokoro-v1.0.onnx` and `voices-v1.0.bin`, over 300 MB together | Do step 4. A file of only a few KB means the download failed. Download it again. |
+
+> **Note:** Packages are installed **per venv**. A package installed in one venv is not visible in another venv, or in your main Python. If the packages are missing, install them into the venv you will use for this project.
+
+> **Everything ready?** Go straight to **How to Start**.
+
+---
+
 ### 1. Python 3.12
 
 Use Python **3.12**. Kokoro (Tab 5) works only with Python **3.10 to 3.13**, and Whisper works with these versions too. Newer versions, such as 3.14, will not work for Tab 5.

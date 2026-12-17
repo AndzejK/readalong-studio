@@ -8,6 +8,8 @@ The app (`Transcript-generator-widget.py`) opens a window with five tabs. It wor
 |---|---|---|
 | **1. Transcribe**, *Transcript only* | Writes down what is said. No video is made, so it is much faster. Works for audio and video. | `<name>.txt` and `<name>.srt` |
 | **1. Transcribe**, *Transcript video* | Audio: makes a video with a scrolling transcript, with the current word highlighted for listening and repeating. Video: writes colored subtitles. | Audio → `<name>_transcript.mp4`. Video → `<name>.srt` and `<name>_color.srt` |
+| **1. Transcribe**, *Video from existing .srt* | Makes the scrolling transcript video from audio + its `.srt`. No transcribing. | `<name>_transcript.mp4` |
+| **1. Transcribe**, *Plain MP4* | Converts audio to an MP4 with a black screen and no text. No transcribing. | `<name>_video.mp4` |
 | **2. Cut chapters** | Cuts the chapters you choose and joins them in your order, such as `4,14,7`. | `<name>_chapters_4_14_7.mp4` (or `.mp3`) |
 | **3. Merge files** | Joins several files (chunks) into one, in the order you set. | `<first file>_merged.mp4` (or `.mp3`) |
 | **4. Split audiobook** | Splits an audiobook (`.m4b`) into chapters, using the chapter list stored in the file, then transcribes each chapter with Whisper. | A `<name>_chapters` folder with an `.mp3`, `.srt` and `.txt` for each chapter |
@@ -239,16 +241,35 @@ Only one job runs at a time. While a job runs, the start buttons are greyed out.
    - **Transcript video / colored subtitles:** the original behavior.
      - Audio → `<name>_transcript.mp4` with the scrolling, highlighted transcript.
      - Video → `<name>.srt` and `<name>_color.srt`.
+
+     This option **always transcribes again**, even if an `.srt` already exists. To reuse an `.srt`, choose **Video from existing .srt**.
+   - **Video from existing .srt:** makes `<name>_transcript.mp4` from the audio and the `<name>.srt` (or `<name>_color.srt`) next to it. **Nothing is transcribed**, so it is much faster.
+     - Use it after **Transcript only**, **Split audiobook** or **EPUB to audio**, or after you fix mistakes in the `.srt`.
+     - Word-highlighted `.srt` files give exact word timing. In a plain `.srt`, the time is shared evenly between the words of each subtitle.
+     - Model and Language are not used, so they are greyed out. Font size, words per line, scroll time and colors are used.
+     - In a folder, audio files without an `.srt` and video files are skipped.
+   - **Plain MP4 (black screen, no text):** converts audio to `<name>_video.mp4`. Use it when a player or app only accepts video files. **Nothing is transcribed.**
+     - MP3, M4A and AAC sound is copied as it is: no quality loss, and a long audiobook takes only seconds to a minute.
+     - WAV, FLAC and OGG sound is converted to AAC, which is slower.
+     - All settings except the file are greyed out. Video files are skipped.
+     - Tip: add the `.srt` in your player to get subtitles on the black screen.
 3. Choose the settings (optional):
    - **Model:** `tiny` and `base` are fast, `small` is a good balance, and `medium` and `large` are more accurate but slower.
    - **Language:** `en` for English.
    - **Font size**, **Words per line**, **Scroll time**: how the transcript video looks. The space between lines is set to 1.5 × the font size.
    - **Current word / Spoken words / Not spoken yet:** click to pick a color. The current-word color is also used in `_color.srt`.
-4. Click **Start transcribing**.
+4. Click **Start**.
 
-The first run downloads the Whisper model, which can take a few minutes.
+The first run downloads the Whisper model, which can take a few minutes. The two options that do not transcribe do not need it.
 
-> **Tip:** To set the default choice, change `OUTPUT_MODE` at the top of the script: `"text"` for transcript only, `"video"` for the transcript video.
+| Make | Whisper? | Speed |
+|---|---|---|
+| Transcript only | Yes | Medium (no video is drawn) |
+| Transcript video / colored subtitles | Yes, every time | Slowest |
+| Video from existing .srt | No | Medium (only the video is drawn) |
+| Plain MP4 | No | Fastest |
+
+> **Tip:** To set the default choice, change `OUTPUT_MODE` at the top of the script: `"text"`, `"video"`, `"srt"` or `"plain"`.
 
 ---
 
@@ -489,6 +510,8 @@ python Transcript-generator-widget.py --cli "C:\path\to\file.mp4"
 After you give a file or folder, it asks what to do:
 - Press **Enter** to make the transcript video (audio) or colored subtitles (video).
 - Type **t** for transcript only (`.txt` + `.srt`).
+- Type **v** to make the transcript video from the existing `.srt` (no transcribing).
+- Type **p** for a plain MP4 (black screen, no text, no transcribing).
 - Type chapters, such as `4,14,7`, to cut. `chapters.txt` must be next to the media file.
 - Type **m** to merge all the files in the folder, sorted by name.
 - Type **s** to split an audiobook into chapters (all chapters, `.mp3` + `.srt` + `.txt`). The files go to the `<name>_chapters` subfolder.
@@ -572,7 +595,7 @@ The window starts with the values at the top of the scripts. Change them there t
 ```python
 MODEL = "small"
 LANGUAGE = "en"
-OUTPUT_MODE = "video"              # or "text" for transcript only
+OUTPUT_MODE = "video"              # "text", "video", "srt" (video from existing .srt) or "plain" (black MP4)
 WORDS_PER_SUBTITLE = 6             # words on each line in the .srt files
 FONT_SIZE = 48
 LINE_HEIGHT = 72                   # about 1.5 x FONT_SIZE
@@ -631,6 +654,9 @@ The pauses follow the speed: at speed 0.8, they are a little longer too.
 | Message | What to do |
 |---|---|
 | `No words found` | The file has no clear speech, or the **Language** setting is wrong. |
+| `No subtitles for ...` | **Video from existing .srt** needs `<name>.srt` next to the audio, with the same name. Make one first with **Transcript only**. |
+| `No subtitles found in ...` | The `.srt` is empty or not in the normal `.srt` format. |
+| `No audio files found. This option converts audio files only.` | **Plain MP4** and **Video from existing .srt** work on audio files. Video files are skipped. |
 | `Bad time ... Use a dot before milliseconds` | Write `01:01:20.250`, not `01:01:20:250`. |
 | `Line N needs exactly 3 parts` | That chapter line needs `number, start, end`, with two commas. |
 | `These chapters are not in the list` | A number you typed is not in the chapter list. |

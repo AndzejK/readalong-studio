@@ -53,6 +53,8 @@ MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
 # What the Transcribe job makes:
 #   "text"  -> only transcript files (.txt and word-highlighted .srt), for audio and video. No video.
 #   "video" -> audio: scrolling transcript video (.mp4); video: colored .srt subtitles
+#   "srt"   -> audio + its existing .srt -> scrolling transcript video (.mp4). No Whisper.
+#   "plain" -> audio -> .mp4 with a black screen and no text. No Whisper.
 OUTPUT_MODE = "video"
 
 
@@ -359,10 +361,142 @@ def draw_frame(words, laid, current, top, font, out_path):
     img.save(out_path)
 
 
+# ---- Reading an existing .srt (video without transcribing) ----
+_SRT_TIME = re.compile(r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)")
+_SRT_MARK = re.compile(r"<u>.*?</u>|<font[^>]*>.*?</font>", re.I | re.S)
+_SRT_TAG = re.compile(r"<[^>]+>")
+
+
+def read_srt_cues(path):
+    """[(start, end, text), ...] from an .srt file."""
+    raw = Path(path).read_text(encoding="utf-8-sig", errors="replace").replace("\r\n", "\n")
+    cues = []
+    for block in re.split(r"\n\s*\n", raw.strip()):
+        lines = block.split("\n")
+        for i, line in enumerate(lines):
+            m = _SRT_TIME.search(line)
+            if not m:
+                continue
+            g = m.groups()
+            start = int(g[0]) * 3600 + int(g[1]) * 60 + int(g[2]) + float("0." + g[3])
+            end = int(g[4]) * 3600 + int(g[5]) * 60 + int(g[6]) + float("0." + g[7])
+            body = " ".join(l.strip() for l in lines[i + 1:] if l.strip())
+            if body:
+                cues.append((start, end, body))
+            break
+    return cues
+
+
+def words_from_srt(path):
+    """Word start times from an .srt, for the transcript video.
+
+    Word-highlighted .srt files (Transcript only, Split audiobook, EPUB to audio, Whisper):
+    each cue marks one word with <u>...</u> (or <font>), so its start time is exact.
+    Plain .srt files: the time of each cue is shared evenly between its words.
+    Returns (words, end of the last cue)."""
+    cues = read_srt_cues(path)
+    if not cues:
+        raise UserError(f"No subtitles found in {Path(path).name}.")
+    groups, cur = [], None       # one group = one subtitle line shown on screen
+    for start, end, body in cues:
+        plain = _SRT_TAG.sub("", body).split()
+        if not plain:
+            continue
+        mark = _SRT_MARK.search(body)
+        idx = len(_SRT_TAG.sub("", body[:mark.start()]).split()) if mark else None
+        new = cur is None or cur["words"] != plain
+        if not new and idx is not None and cur["exact"] and idx <= max(cur["exact"]):
+            new = True           # the same line again (a repeated sentence)
+        if new:
+            cur = {"words": plain, "start": start, "end": end, "exact": {}}
+            groups.append(cur)
+        cur["end"] = max(cur["end"], end)
+        if idx is not None and idx < len(plain):
+            cur["exact"][idx] = start
+
+    words, last = [], 0.0
+    for g in groups:
+        n = len(g["words"])
+        known = dict(g["exact"])
+        known.setdefault(0, g["start"])
+        known[n] = max(g["end"], max(known.values()))
+        points = sorted(known.items())
+        for i, word in enumerate(g["words"]):
+            if i in known:
+                t = known[i]
+            else:                # between two known words: share the time evenly
+                (a, ta), (b, tb) = next((p, q) for p, q in zip(points, points[1:])
+                                        if p[0] < i < q[0])
+                t = ta + (tb - ta) * (i - a) / (b - a)
+            t = max(t, last)     # keep the order
+            words.append({"word": word, "start": t})
+            last = t
+    return words, max(g["end"] for g in groups)
+
+
+def find_srt(media):
+    """The .srt next to a media file: <name>.srt, or <name>_color.srt."""
+    for name in (media.stem + ".srt", media.stem + "_color.srt"):
+        if (media.parent / name).is_file():
+            return media.parent / name
+    return None
+
+
+def media_duration(path):
+    """Length of a file in seconds (0 if ffprobe cannot tell)."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                          "-of", "default=nw=1:nk=1", str(path)],
+                         capture_output=True, text=True, creationflags=NO_WINDOW)
+    try:
+        return float(out.stdout.strip())
+    except ValueError:
+        return 0.0
+
+
+def make_video_from_srt(audio_path, srt_path):
+    """Audio + its existing .srt -> transcript video. Whisper is not used."""
+    log(f"Making transcript video for: {audio_path.name}")
+    log(f"Using the existing subtitles: {srt_path.name} (no transcribing)")
+    words, srt_end = words_from_srt(srt_path)
+    total_duration = max(media_duration(audio_path), srt_end)
+    log(f"Subtitles read: {len(words)} words, {total_duration:.1f} seconds of audio")
+    render_transcript_video(audio_path, words, total_duration)
+
+
+def make_plain_video(audio_path):
+    """Audio -> <name>_video.mp4 with a black screen and no text. Whisper is not used.
+    The picture never changes, so 1 frame per second is enough and it is fast."""
+    out_video = free_name(audio_path.parent / (audio_path.stem + "_video.mp4"))
+    log(f"Converting to MP4 (black screen, no text): {audio_path.name}")
+    duration = media_duration(audio_path)
+    if duration <= 0:
+        raise UserError(f"Cannot read the length of {audio_path.name}. Is it a real audio file?")
+    # MP3 and AAC sound can go into an MP4 as it is: no quality loss and much faster.
+    # Other sound (WAV, FLAC, OGG, ...) is converted to AAC.
+    codecs = [st.get("codec_name") for st in probe_streams(audio_path)
+              if st.get("codec_type") == "audio"]
+    if codecs and codecs[0] in ("mp3", "aac"):
+        audio_args = ["-c:a", "copy"]
+        log(f"Sound is {codecs[0].upper()}: copied as it is (fast, no quality loss).")
+    else:
+        audio_args = ["-c:a", "aac", "-b:a", "192k"]
+        log("Sound is converted to AAC (slower).")
+    # The exact length (-t) is used because -shortest can overshoot with an endless black input
+    run_cmd([
+        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-stats",
+        "-f", "lavfi", "-i", f"color=c=black:s={VIDEO_WIDTH}x{VIDEO_HEIGHT}:r=1",
+        "-i", str(audio_path),
+        "-map", "0:v", "-map", "1:a",
+        "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+        *audio_args,
+        "-t", f"{duration:.3f}", "-movflags", "+faststart",
+        str(out_video),
+    ])
+    log(f"Done: {out_video}")
+
+
 def make_transcript_video(audio_path):
     """Turn an audio file into an MP4 with a steady, scrolling transcript."""
-    from PIL import ImageFont
-    out_video = free_name(audio_path.parent / (audio_path.stem + "_transcript.mp4"))
     log(f"Making transcript video for: {audio_path.name}")
 
     model = get_model()
@@ -380,7 +514,14 @@ def make_transcript_video(audio_path):
         raise UserError("No words found in the audio.")
     total_duration = result["segments"][-1]["end"]
     log(f"Transcription finished: {len(words)} words, {total_duration:.1f} seconds of audio")
+    render_transcript_video(audio_path, words, total_duration)
 
+
+def render_transcript_video(audio_path, words, total_duration):
+    """Draw the scrolling transcript and join it with the audio into <name>_transcript.mp4.
+    words: [{"word", "start"}, ...] in order."""
+    from PIL import ImageFont
+    out_video = free_name(audio_path.parent / (audio_path.stem + "_transcript.mp4"))
     try:
         font = ImageFont.truetype(FONT_PATH, FONT_SIZE)
     except OSError:
@@ -461,8 +602,40 @@ def make_transcript_video(audio_path):
 
 
 def transcribe_all(files, mode=None):
-    """mode "text": only .txt + .srt.  mode "video": transcript video / colored subtitles."""
+    """mode "text": only .txt + .srt.  mode "video": transcript video / colored subtitles.
+    mode "srt": transcript video from the existing .srt next to each audio file (no Whisper).
+    mode "plain": audio -> .mp4 with a black screen, no text (no Whisper)."""
     mode = mode or OUTPUT_MODE
+    if mode == "plain":
+        made = 0
+        for media in files:
+            if media.suffix.lower() not in AUDIO_EXTENSIONS:
+                log(f"Skipped {media.name}: it is already a video.")
+                continue
+            make_plain_video(media)
+            made += 1
+        if not made:
+            raise UserError("No audio files found. This option converts audio files only.")
+        return
+    if mode == "srt":
+        made = 0
+        for media in files:
+            if media.suffix.lower() not in AUDIO_EXTENSIONS:
+                log(f"Skipped {media.name}: it is already a video.")
+                continue
+            srt = find_srt(media)
+            if srt is None:
+                msg = (f"No subtitles for {media.name}. Put {media.stem}.srt next to it, "
+                       "or make one first with 'Transcript only'.")
+                if len(files) == 1:
+                    raise UserError(msg)
+                log(f"Skipped: {msg}")
+                continue
+            make_video_from_srt(media, srt)
+            made += 1
+        if not made:
+            raise UserError("No audio file with a matching .srt was found.")
+        return
     for media in files:
         if mode == "text":
             make_text_transcript(media)
@@ -822,6 +995,8 @@ def run_cli(args):
     files = find_media(clean_path(raw))
     log(f"Found {len(files)} file(s) to process")
     choice = input("Press Enter to transcribe with video, 't' for transcript text only, "
+                   "'v' for video from the existing .srt (no transcribing), "
+                   "'p' for plain MP4 (black screen, no text), "
                    "'s' to split an audiobook into chapters (.mp3 + .srt), "
                    "'m' to merge, or chapters to keep (e.g. 4,14,7): ").strip()
     if choice.lower() == "s":
@@ -837,6 +1012,10 @@ def run_cli(args):
         merge_files(files)
     elif choice.lower() == "t":
         transcribe_all(files, "text")
+    elif choice.lower() == "v":
+        transcribe_all(files, "srt")
+    elif choice.lower() == "p":
+        transcribe_all(files, "plain")
     elif choice:
         wanted = parse_order(choice)
         for media in files:
@@ -948,20 +1127,30 @@ def run_gui():
     wpl_var = tk.IntVar(value=WORDS_PER_LINE)
     scroll_var = tk.DoubleVar(value=SCROLL_TIME)
 
-    mode_row = ttk.Frame(tab_t)
-    mode_row.grid(row=1, column=0, columnspan=6, sticky="w", pady=(10, 0))
+    mode_box = ttk.Frame(tab_t)
+    mode_box.grid(row=1, column=0, columnspan=6, sticky="w", pady=(10, 0))
+    mode_row = ttk.Frame(mode_box)
+    mode_row.pack(anchor="w")
     ttk.Label(mode_row, text="Make:").pack(side="left", padx=(0, 8))
     ttk.Radiobutton(mode_row, text="Transcript only (.txt + .srt)", value="text",
                     variable=mode_var).pack(side="left", padx=(0, 16))
     ttk.Radiobutton(mode_row, text="Transcript video / colored subtitles", value="video",
+                    variable=mode_var).pack(side="left", padx=(0, 16))
+    mode_row2 = ttk.Frame(mode_box)
+    mode_row2.pack(anchor="w", pady=(2, 0))
+    ttk.Label(mode_row2, text="", width=6).pack(side="left", padx=(0, 8))   # lines up under "Make:"
+    ttk.Radiobutton(mode_row2, text="Video from existing .srt", value="srt",
+                    variable=mode_var).pack(side="left", padx=(0, 16))
+    ttk.Radiobutton(mode_row2, text="Plain MP4 (black screen, no text)", value="plain",
                     variable=mode_var).pack(side="left")
 
     ttk.Label(tab_t, text="Model:").grid(row=2, column=0, sticky="w", pady=(10, 0))
-    ttk.Combobox(tab_t, textvariable=model_var, width=10, state="readonly",
-                 values=["tiny", "base", "small", "medium", "large"]).grid(
-        row=2, column=1, sticky="w", padx=4, pady=(10, 0))
+    t_model_box = ttk.Combobox(tab_t, textvariable=model_var, width=10, state="readonly",
+                               values=["tiny", "base", "small", "medium", "large"])
+    t_model_box.grid(row=2, column=1, sticky="w", padx=4, pady=(10, 0))
     ttk.Label(tab_t, text="Language:").grid(row=2, column=2, sticky="e", pady=(10, 0))
-    ttk.Entry(tab_t, textvariable=lang_var, width=6).grid(row=2, column=3, sticky="w", padx=4, pady=(10, 0))
+    t_lang_entry = ttk.Entry(tab_t, textvariable=lang_var, width=6)
+    t_lang_entry.grid(row=2, column=3, sticky="w", padx=4, pady=(10, 0))
 
     # Look settings: only used for the transcript video
     style_widgets = []
@@ -1004,14 +1193,25 @@ def run_gui():
         row=6, column=0, columnspan=6, sticky="w", pady=(10, 0))
 
     def on_mode_change(*_):
-        text_only = mode_var.get() == "text"
+        mode = mode_var.get()
+        no_style = mode in ("text", "plain")
+        no_whisper = mode in ("srt", "plain")
         for widget in style_widgets:
-            widget.state(["disabled"] if text_only else ["!disabled"])
-        if text_only:
+            widget.state(["disabled"] if no_style else ["!disabled"])
+        t_model_box.state(["disabled"] if no_whisper else ["!disabled", "readonly"])
+        t_lang_entry.state(["disabled"] if no_whisper else ["!disabled"])
+        if mode == "text":
             hint.set("Audio or video → <name>.txt (plain text) and <name>.srt (word-by-word <u>highlight</u>). "
                      "No video is made, so it is much faster.")
+        elif mode == "srt":
+            hint.set("Audio + <name>.srt in the same folder → <name>_transcript.mp4. "
+                     "No transcribing, so Model and Language are not used.")
+        elif mode == "plain":
+            hint.set("Audio → <name>_video.mp4 with a black screen and no text. "
+                     "No transcribing. Fast. Video files are skipped.")
         else:
-            hint.set("Video → colored .srt subtitles.  Audio → scrolling transcript video (.mp4).")
+            hint.set("Video → colored .srt subtitles.  Audio → scrolling transcript video (.mp4). "
+                     "Always transcribes again.")
 
     mode_var.trace_add("write", on_mode_change)
     on_mode_change()
@@ -1039,7 +1239,7 @@ def run_gui():
         HIGHLIGHT_COLOR = hex_color(CURRENT_COLOR)
         start_job(transcribe_all, files, mode_var.get())
 
-    b = ttk.Button(tab_t, text="Start transcribing", command=on_transcribe)
+    b = ttk.Button(tab_t, text="Start", command=on_transcribe)
     b.grid(row=7, column=0, columnspan=6, sticky="w", pady=(12, 0))
     action_buttons.append(b)
     tab_t.columnconfigure(1, weight=1)

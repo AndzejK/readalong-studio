@@ -1,0 +1,9 @@
+# How Kokoro should say your own words (Notes to audio tab).
+# One per line:  word = how to say it
+# Whole words only, same capital letters. Lines starting with # are ignored.
+# Put this file in the project folder (all notes) or next to your notes (only those notes).
+#
+# Examples (remove the # to use them):
+# PWE = P W E
+# AECOsim = ay-ko-sim
+# CS0838300 = case 0838300

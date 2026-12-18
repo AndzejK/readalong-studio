@@ -1,8 +1,8 @@
 # readalong-studio
 
-Turn audio, video and books into listen-and-repeat practice: transcripts with word-by-word highlighting, chapter cutting, file merging, splitting audiobooks into chapters, and turning EPUB books into audiobooks.
+Turn audio, video and books into listen-and-repeat practice: transcripts with word-by-word highlighting, chapter cutting, file merging, splitting audiobooks into chapters, turning EPUB books into audiobooks, and listening to your own notes.
 
-The app (`Transcript-generator-widget.py`) opens a window with five tabs. It works on **macOS** and **Windows**.
+The app (`Transcript-generator-widget.py`) opens a window with six tabs. It works on **macOS** and **Windows**.
 
 | Tab | What it does | What you get |
 |---|---|---|
@@ -14,6 +14,7 @@ The app (`Transcript-generator-widget.py`) opens a window with five tabs. It wor
 | **3. Merge files** | Joins several files (chunks) into one, in the order you set. | `<first file>_merged.mp4` (or `.mp3`) |
 | **4. Split audiobook** | Splits an audiobook (`.m4b`) into chapters, using the chapter list stored in the file, then transcribes each chapter with Whisper. | A `<name>_chapters` folder with an `.mp3`, `.srt` and `.txt` for each chapter |
 | **5. EPUB to audio** | Reads an EPUB book aloud with Kokoro TTS, offline, one chapter at a time. | A `<book>_text\_audio` folder with an `.mp3` and `.srt` for each chapter |
+| **6. Notes to audio** | Reads your notes (Word, PDF, `.txt`, `.md`) aloud with Kokoro, word for word. Tables are read row by row. Optional: merge them into one file and email yourself a summary. | A `_notes_audio` folder next to your notes with a script `.txt`, `.mp3` and `.srt` for each note |
 
 All `.srt` files use the same style: the current word is underlined (`<u>word</u>`), so you can read along in your own player, karaoke style.
 
@@ -30,6 +31,7 @@ Where the steps differ, you will see a **macOS** and a **Windows** version. The 
 - [Tab 3: Merge files](#tab-3-merge-files)
 - [Tab 4: Split audiobook](#tab-4-split-audiobook)
 - [Tab 5: EPUB to audio](#tab-5-epub-to-audio)
+- [Tab 6: Notes to audio](#tab-6-notes-to-audio)
 - [Terminal Version (no window)](#terminal-version-no-window)
 - [Changing Default Settings](#changing-default-settings)
 - [Troubleshooting](#troubleshooting)
@@ -42,6 +44,8 @@ Where the steps differ, you will see a **macOS** and a **Windows** version. The 
 readalong-studio/
 ├── Transcript-generator-widget.py   <- the app: run this to open the window
 ├── epub_to_audio.py                 <- the EPUB engine (Tab 5) + its own terminal commands
+├── notes_to_audio.py                <- the notes engine (Tab 6) + its own terminal commands
+├── pronunciations.txt               <- optional: how to say your own words (Tab 6)
 ├── models/                          <- Kokoro files for Tab 5 (download once, not in Git)
 │   ├── kokoro-v1.0.onnx
 │   └── voices-v1.0.bin
@@ -50,9 +54,9 @@ readalong-studio/
 └── README.md
 ```
 
-**Keep `Transcript-generator-widget.py` and `epub_to_audio.py` in the same folder.** The window imports `epub_to_audio.py` for Tab 5, so both use the same code. If `epub_to_audio.py` is missing, Tabs 1 to 4 still work, and Tab 5 shows a message instead.
+**Keep `Transcript-generator-widget.py`, `epub_to_audio.py` and `notes_to_audio.py` in the same folder.** The window imports `epub_to_audio.py` for Tab 5 and `notes_to_audio.py` for Tab 6, and Tab 6 uses the voice engine in `epub_to_audio.py`. If one of them is missing, the other tabs still work, and the affected tab shows a message instead.
 
-`epub_to_audio.py` also works on its own in the terminal (see [Terminal Version](#terminal-version-no-window)).
+`epub_to_audio.py` and `notes_to_audio.py` also work on their own in the terminal (see [Terminal Version](#terminal-version-no-window)).
 
 > **Related repositories:** this app combines [shadow-studio](https://github.com/AndzejK/shadow-studio) (Tabs 1–4) and [epub-to-audio](https://github.com/AndzejK/epub-to-audio) (Tab 5) in one window. Those repositories still exist on their own, but new changes are made here.
 
@@ -72,12 +76,15 @@ Then follow [What You Need First](#what-you-need-first-one-time-only). The Kokor
 
 | File | Where |
 |---|---|
-| `Transcript-generator-widget.py`, `epub_to_audio.py` | Anywhere, **in the same folder**. You `cd` into this folder to run them. |
-| `kokoro-v1.0.onnx`, `voices-v1.0.bin` | In a **`models` folder** next to the scripts, or directly next to them. Needed only for Tab 5. |
+| `Transcript-generator-widget.py`, `epub_to_audio.py`, `notes_to_audio.py` | Anywhere, **in the same folder**. You `cd` into this folder to run them. |
+| `kokoro-v1.0.onnx`, `voices-v1.0.bin` | In a **`models` folder** next to the scripts, or directly next to them. Needed only for Tabs 5 and 6. |
 | Your audio, video, `.m4b` or `.epub` files | Anywhere. You pick them in the window. |
 | `chapters.txt` | **Next to your media file.** The **Cut chapters** tab loads it from there and saves it there for you. |
 | Split audiobook files (Tab 4) | **In a new subfolder next to your audiobook**, named after it and ending with `_chapters`. For example, `My Book.m4b` → `My Book_chapters\`. |
 | EPUB to audio files (Tab 5) | **In a new subfolder next to your book**, named after it and ending with `_text`. The chapter text goes there, and the audio goes into `_audio` inside it. For example, `My Book.epub` → `My Book_text\_audio\`. |
+| Notes to audio files (Tab 6) | **In a `_notes_audio` subfolder next to your notes.** For example, `Notes\Books to read.docx` → `Notes\_notes_audio\Books to read.mp3`. |
+| `pronunciations.txt` (Tab 6) | In the **project folder** (all notes), or **next to your notes** (only those notes). |
+| Email settings (Tab 6) | `To` and `From` are saved in `.readalong-studio\email.json` in your user folder. The app password is **never** saved there. |
 | New files (Tabs 1–3) | **Next to your original file.** For a merge, next to the **first** file in the list. Existing files are never overwritten: a number is added instead, for example `talk_merged (2).mp3`. |
 | The Python environment (venv) | **In its own folder**, outside the project: `$HOME\venvs\readalong-env` (Windows) or `~/venvs/readalong-env` (macOS). It never ends up in Git. |
 
@@ -96,7 +103,7 @@ py -3.12 -m tkinter             # 1. Window support: a small test window should 
 ffmpeg -version                 # 2. ffmpeg
 ffprobe -version                # 2. ffprobe
 Test-Path $HOME\venvs\readalong-env                     # 3. venv exists? (True/False)
-& $HOME\venvs\readalong-env\Scripts\python.exe -m pip show openai-whisper pillow kokoro-onnx soundfile   # 3. packages installed?
+& $HOME\venvs\readalong-env\Scripts\python.exe -m pip show openai-whisper pillow kokoro-onnx soundfile python-docx pdfplumber   # 3. packages installed?
 Get-ChildItem $HOME\Documents\edu\readalong-studio\models   # 4. Kokoro voice files
 ```
 
@@ -107,7 +114,7 @@ python3.12 -m tkinter           # 1. Window support: a small test window should 
 ffmpeg -version                 # 2. ffmpeg
 ffprobe -version                # 2. ffprobe
 ls ~/venvs/readalong-env        # 3. venv exists?
-~/venvs/readalong-env/bin/python -m pip show openai-whisper pillow kokoro-onnx soundfile   # 3. packages installed?
+~/venvs/readalong-env/bin/python -m pip show openai-whisper pillow kokoro-onnx soundfile python-docx pdfplumber   # 3. packages installed?
 ls -lh ~/Documents/edu/readalong-studio/models          # 4. Kokoro voice files
 ```
 
@@ -117,7 +124,7 @@ ls -lh ~/Documents/edu/readalong-studio/models          # 4. Kokoro voice files
 | Window support | A small test window opens | Do step 1 (see the tkinter note there). |
 | ffmpeg / ffprobe | A version number for both | Do step 2. |
 | venv | `True` (Windows) or a list of folders (macOS) | Do step 3. |
-| Packages | Details for all 4 packages | `Package(s) not found`: turn on the venv and run only the `pip install` line from step 3. Packages are installed per venv (see the note below). |
+| Packages | Details for all 6 packages | `Package(s) not found`: turn on the venv and run only the `pip install` line from step 3. Packages are installed per venv (see the note below). |
 | Voice files | `kokoro-v1.0.onnx` and `voices-v1.0.bin`, over 300 MB together | Do step 4. A file of only a few KB means the download failed. Download it again. |
 
 > **Note:** Packages are installed **per venv**. A package installed in one venv is not visible in another venv, or in your main Python. If the packages are missing, install them into the venv you will use for this project.
@@ -145,7 +152,7 @@ Tabs 1 to 4 need ffmpeg. Tab 5 works without it, but then makes `.wav` files ins
 
 ### 3. A virtual environment (venv) with the Python packages
 
-One venv holds everything: Whisper for Tabs 1, 4 and 5, and Kokoro for Tab 5. It is kept in its own `venvs` folder, separate from the project.
+One venv holds everything: Whisper for Tabs 1, 4 and 5, Kokoro for Tabs 5 and 6, and python-docx and pdfplumber for reading Word and PDF notes in Tab 6. It is kept in its own `venvs` folder, separate from the project.
 
 **Windows**
 ```powershell
@@ -154,7 +161,7 @@ py -3.12 -m venv $HOME\venvs\readalong-env          # create the venv
 & $HOME\venvs\readalong-env\Scripts\Activate.ps1    # turn it on
 python --version                                 # should print 3.12.x
 python -m pip install -U pip
-python -m pip install -U openai-whisper pillow kokoro-onnx soundfile
+python -m pip install -U openai-whisper pillow kokoro-onnx soundfile python-docx pdfplumber
 deactivate
 ```
 
@@ -165,18 +172,20 @@ python3.12 -m venv ~/venvs/readalong-env
 source ~/venvs/readalong-env/bin/activate
 python --version                                 # should print 3.12.x
 python -m pip install -U pip
-python -m pip install -U openai-whisper pillow kokoro-onnx soundfile
+python -m pip install -U openai-whisper pillow kokoro-onnx soundfile python-docx pdfplumber
 deactivate
 ```
 
 Instead of the last `pip install` line, you can also run `python -m pip install -U -r requirements.txt` from the project folder.
 
+Optional: `python -m pip install -U keyring` lets Tab 6 remember your email app password on this PC (Windows Credential Manager, macOS Keychain).
+
 > **Windows:** if PowerShell says *"running scripts is disabled on this system"*, run this once and try again:
 > `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
 
-> **Already have a venv from shadow-studio (`whisper-env` or `shadow-env`)?** You can keep using it if `python --version` shows 3.10 to 3.13. Turn it on and run `python -m pip install -U kokoro-onnx soundfile`. If it shows a newer version, create `readalong-env` as shown above.
+> **Already have a venv from shadow-studio (`whisper-env` or `shadow-env`)?** You can keep using it if `python --version` shows 3.10 to 3.13. Turn it on and run `python -m pip install -U kokoro-onnx soundfile python-docx pdfplumber`. If it shows a newer version, create `readalong-env` as shown above.
 
-### 4. Kokoro voice files (only for Tab 5)
+### 4. Kokoro voice files (only for Tabs 5 and 6)
 
 Go to the project folder, create the `models` folder, then download both files into it.
 
@@ -244,7 +253,7 @@ Only one job runs at a time. While a job runs, the start buttons are greyed out.
 
      This option **always transcribes again**, even if an `.srt` already exists. To reuse an `.srt`, choose **Video from existing .srt**.
    - **Video from existing .srt:** makes `<name>_transcript.mp4` from the audio and the `<name>.srt` (or `<name>_color.srt`) next to it. **Nothing is transcribed**, so it is much faster.
-     - Use it after **Transcript only**, **Split audiobook** or **EPUB to audio**, or after you fix mistakes in the `.srt`.
+     - Use it after **Transcript only**, **Split audiobook**, **EPUB to audio** or **Notes to audio**, or after you fix mistakes in the `.srt`.
      - Word-highlighted `.srt` files give exact word timing. In a plain `.srt`, the time is shared evenly between the words of each subtitle.
      - Model and Language are not used, so they are greyed out. Font size, words per line, scroll time and colors are used.
      - In a folder, audio files without an `.srt` and video files are skipped.
@@ -498,6 +507,140 @@ Tips:
 
 ---
 
+## Tab 6: Notes to audio
+
+Turns your own notes into audio, so you can listen to them instead of reading them again. It reads **Word (`.docx`)**, **PDF**, **`.txt`** and **`.md`** files with the same Kokoro voices as Tab 5, offline. Each note becomes its own `.mp3` with a word-highlighted `.srt`. You can also merge them into one file and email yourself a short summary.
+
+The text is read **word for word**. Your notes are already short, and you wrote them for yourself, so hearing your own words helps you remember them. The **email** has the short summary.
+
+Google Docs: use **File → Download → Microsoft Word (.docx)**.
+
+### Step 1: Add your notes
+
+Click **Add files...** or **Add folder...**. A folder adds every `.docx`, `.pdf`, `.txt` and `.md` file in it (not in subfolders). Word's temporary `~$` files and `pronunciations.txt` are skipped.
+
+### Step 2: Make the scripts and check them (recommended)
+
+Click **Make scripts (to review)**. For each note, a plain-text **script** is saved in `_notes_audio` next to the note. It shows exactly what will be read. Click **Open output folder**, open a script, and:
+- delete anything you don't want to hear
+- fix words that are spelled the way they are written, not the way they are said
+
+Script lines:
+
+| Line | Meaning |
+|---|---|
+| `# Heading` | A heading. A longer pause comes after it. The first one is the note's title. |
+| `- item` | A list item. A short pause comes after it. |
+| `-- anything` | **Not read.** Used for skipped tables and code (see below). Remove the `-- ` to have it read. |
+| any other line | A paragraph. |
+
+If you click **Make scripts** again, it asks before replacing scripts you may have edited.
+
+> You can skip this step: **Make audio** makes the missing scripts by itself. Scripts you edited are kept.
+
+### Step 3: Choose the settings
+
+- **Voice**, **Speed**, **Words per subtitle**, **Format**, **Numbers as words:** the same as in Tab 5. See [Recommended voices](#recommended-voices).
+- **Also merge all notes into one file:** joins all the notes in the list, in list order, into `notes_merged_<date>.mp3`, with a matching `.srt`. Needs ffmpeg.
+- **Redo finished notes:** makes the audio again even if it is already there. You don't need this after editing a script: a note whose script changed is made again automatically.
+
+### Step 4 (optional): Email a summary
+
+Tick **Email a summary when the audio is done** and type the address in **To**. It can be any address, or several separated by commas.
+
+The email has one entry per note:
+- the title and length
+- a short outline: each heading with its first sentence (no headings: the first sentences)
+- where the audio and the original note are saved
+
+**Attach the audio** is off by default. When it is on, the audio is attached up to 20 MB in total; bigger files are listed but not attached. If you merged the notes, only the merged file is attached.
+
+**Sending from your Gmail (one-time setup):** Gmail does not accept your normal password from apps. It needs an **app password**:
+
+1. Turn on **2-Step Verification**: [myaccount.google.com/security](https://myaccount.google.com/security).
+2. Open [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), type a name such as `readalong-studio`, and click **Create**.
+3. Copy the 16-letter password. Google shows it only once.
+4. In the tab, type your Gmail address in **From (Gmail)** and the app password in **App password**.
+5. Click **Send test email**. Check your inbox, and the spam folder the first time.
+
+Where the password is kept:
+- **Not saved (default):** type it again after you restart the app.
+- **Remember on this PC:** saved in Windows Credential Manager (macOS: Keychain). Needs `python -m pip install -U keyring` in the venv.
+- **Environment variable:** set `READALONG_SMTP_PASSWORD` to the app password. It is used when the password box is empty.
+
+The password is **never** saved in the project or in Git. The **To** and **From** addresses are saved in `email.json` in a `.readalong-studio` folder in your user folder, so you don't type them each time.
+
+**No sender set up?** Leave **From** and **App password** empty. Instead of sending, a ready email draft `email_<date>.eml` is saved in `_notes_audio`. Double-click it to open it in your mail app, then send it.
+
+> Changing your Google password cancels all app passwords. Create a new one and type it in again.
+> Work (Microsoft 365) accounts are not supported for sending. Use a personal Gmail account.
+
+### Step 5: Make the audio
+
+Click **Make audio**. The log shows each note. When it is done, the email is sent (if ticked).
+
+### Where the files are saved
+
+In a **`_notes_audio`** folder next to your notes. For example, for `C:\Users\<you>\Notes\Books to read.docx`:
+
+```
+Notes\
+├── Books to read.docx
+└── _notes_audio\
+    ├── Books to read.txt     <- the script (edit it, then Make audio again)
+    ├── Books to read.mp3
+    ├── Books to read.srt     <- word-highlighted subtitles
+    ├── notes_merged_2026-12-18.mp3 / .srt   <- if you ticked merge
+    └── email_2026-12-18_0945.eml            <- only if no sender is set up
+```
+
+If two notes have the same name but a different type (`Ideas.docx` and `Ideas.pdf`), the type is added: `Ideas_docx.mp3`, `Ideas_pdf.mp3`.
+
+> **Tip:** keep your notes in a **OneDrive** folder. The audio is then on your phone too, in the OneDrive app, at the path shown in the email.
+
+### How tables are read
+
+| Table | How it is read |
+|---|---|
+| A header row and up to 12 rows | "A table with 2 rows: Book, Author and Status." Then one line per row: "Book: Confessions of an Advertising Man. Author: David Ogilvy. Status: Reading." |
+| Two columns (label and value) | "Version: 26.0.3." |
+| No header row | The cells of each row, separated by commas. |
+| One column | Each cell as a list item. |
+| More than 12 rows | "A table with 40 rows, skipped." The rows are kept in the script as `--` lines. To have it read, follow the note in the script. |
+
+A **header row** is a first row of short labels without numbers. In Word, the table must be a real table (**Insert → Table**), not text lined up with tabs or spaces.
+
+### What else is cleaned
+
+- **Links:** a web address is read as "link to example.com". A Markdown link `[text](address)` is read as its text.
+- **Emojis** and picture symbols are removed. `°C` becomes "degrees Celsius", `&` becomes "and", `->` and `→` become "to".
+- **Code, log lines and long paths** are not read. They stay in the script as `-- (code, log or path - not read)` lines.
+- **PDF:** repeated headers and footers, page numbers, and words split with a hyphen at the end of a line are fixed. Bigger text is used as a heading.
+- **Word:** headings use the **Heading 1/2/3** and **Title** styles. Bulleted and numbered lists become list items. Use these styles in your notes for better pauses.
+
+### Your own words: `pronunciations.txt`
+
+Kokoro may say short names and abbreviations wrong. Add a `pronunciations.txt` file with one `word = how to say it` per line:
+
+```
+# my words
+PWE = P W E
+AECOsim = ay-ko-sim
+CS0838300 = case 0838300
+```
+
+Put it in the **project folder** (used for all notes), or next to your notes (used only for those notes, and it wins). Words are matched as whole words, with the same capital letters. The script `.txt` keeps your spelling; only the audio and `.srt` use the new form. After changing it, make the audio again with **Redo finished notes**.
+
+### Good to know
+
+- **Scanned PDFs** (pictures of pages) are not supported yet. They need text recognition (OCR).
+- **Old Word files (`.doc`):** open them in Word and use **File → Save As → Word Document (.docx)**.
+- **Password-protected PDFs** cannot be read.
+- **Two-column PDFs** may be read in the wrong order. Check the script.
+- **English only** for now.
+
+---
+
 ## Terminal Version (no window)
 
 ### Tabs 1 to 4
@@ -584,6 +727,41 @@ Good to know:
 - `sample` uses the **first** matching file.
 - If nothing matches, the script lists all file names. You can also run `dir "My Book_text"` (Windows) or `ls "My Book_text"` (macOS).
 
+### Tab 6: `notes_to_audio.py`
+
+The same work as the Notes to audio tab, with the same files and settings. Turn on the venv and go to the project folder first.
+
+```
+python notes_to_audio.py script "Books to read.docx" "Memory.pdf"
+python notes_to_audio.py speak "Books to read.docx" "Memory.pdf"
+python notes_to_audio.py speak "C:\Users\<you>\Notes" --merge --email me@gmail.com
+python notes_to_audio.py test-email me@gmail.com --sender me@gmail.com
+```
+
+| Command | What it does |
+|---|---|
+| `script <notes>` | Make the editable scripts (Step 2). Existing scripts are kept; add `--redo` to replace them. |
+| `speak <notes>` | Make the audio and `.srt` (missing scripts are made first). |
+| `test-email <to>` | Send a test email to check the setup. |
+
+`<notes>` can be files or folders. Options for `speak`:
+
+| Option | Meaning |
+|---|---|
+| `--voice bm_lewis`, `--speed 0.9` | Voice and speed |
+| `--wav` | Keep WAV instead of MP3 |
+| `--redo` | Make finished notes again |
+| `--merge` | Also join all notes into one file |
+| `--email me@gmail.com` | Send the summary to this address |
+| `--sender me@gmail.com` | Send from this address. Default: the **From** saved in the window. |
+| `--attach` | Attach the audio to the email |
+
+In the terminal, the app password comes from the `READALONG_SMTP_PASSWORD` environment variable, or from **Remember on this PC**. Without one, a draft `.eml` is saved instead. To set the variable for the current PowerShell window:
+
+```powershell
+$env:READALONG_SMTP_PASSWORD = "abcdefghijklmnop"
+```
+
 ---
 
 ## Changing Default Settings
@@ -629,6 +807,18 @@ MP3_BITRATE = "64k"             # mono speech: clear and small
 
 The pauses follow the speed: at speed 0.8, they are a little longer too.
 
+**Tab 6:** at the top of `notes_to_audio.py`. Voice, speed, numbers and the pauses after sentences, paragraphs and headings come from `epub_to_audio.py` above.
+
+```python
+TABLE_MAX_ROWS = 12                  # bigger tables are skipped (you can turn them back on)
+PAUSE_ITEM = 0.35                    # seconds of silence after each list item
+OUT_FOLDER_NAME = "_notes_audio"     # where the scripts and audio go
+PRONUNCIATION_FILE = "pronunciations.txt"
+SMTP_HOST = "smtp.gmail.com"         # Outlook.com: smtp-mail.outlook.com
+SMTP_PORT = 587
+ATTACH_LIMIT_MB = 20                 # Gmail allows 25 MB per email
+```
+
 ---
 
 ## Troubleshooting
@@ -641,6 +831,7 @@ The pauses follow the speed: at speed 0.8, they are a little longer too.
 | `kokoro-onnx is not installed` | Turn on the venv, then `python -m pip install -U kokoro-onnx soundfile`. |
 | Installing kokoro-onnx fails | The venv uses Python 3.14 or newer. Create it again with Python 3.12 (setup step 3). |
 | Tab 5 says *This tab needs epub_to_audio.py* | Put `epub_to_audio.py` in the same folder as `Transcript-generator-widget.py`. The message also shows the exact problem. |
+| Tab 6 says *This tab needs notes_to_audio.py and epub_to_audio.py* | Put both files in the same folder as `Transcript-generator-widget.py`. The message also shows the exact problem. |
 | `Missing kokoro-v1.0.onnx` / `Missing voices-v1.0.bin` | Download both files into the `models` folder (setup step 4). |
 | `No module named 'tkinter'` / `_tkinter` | macOS: `brew install python-tk@3.12`. Windows: reinstall Python from python.org with **tcl/tk** ticked. Or use the terminal version. |
 | `ffmpeg not found` | macOS: `brew install ffmpeg`. Windows: `winget install --id Gyan.FFmpeg -e`, then reopen PowerShell. |
@@ -681,9 +872,29 @@ The pauses follow the speed: at speed 0.8, they are a little longer too.
 | The highlight is a little early or late | Normal for syllable timing. Tick **Exact timing with Whisper** (terminal: `--align`). |
 | A number is read strangely | Write it as words in the chapter `.txt` file, then make that chapter again with **Redo finished chapters**. |
 
+### Tab 6: Notes to audio
+
+| Message | What to do |
+|---|---|
+| `Word files need python-docx` / `PDF files need pdfplumber` | Turn on the venv, then `python -m pip install -U python-docx pdfplumber`. |
+| `... looks like a scanned PDF` | The PDF has pictures of pages, not text. Not supported yet. |
+| `... is an old Word file (.doc)` | Open it in Word and use **File → Save As → Word Document (.docx)**. |
+| `Cannot open ... without a password?` | The PDF is protected or damaged. |
+| `No text found in ...` | The note is empty, or all its text is in pictures. |
+| `... has nothing to read` | Every line in the script starts with `--`. Remove `-- ` from the lines you want read. |
+| A table is read strangely | Edit the table lines in the script, then **Make audio** again. |
+| A word is said wrong | Add it to `pronunciations.txt`, then **Make audio** with **Redo finished notes**. |
+| `The mail server did not accept the sign-in` | Use a Gmail **app password**, not your normal password. If you changed your Google password, create a new app password. |
+| `Could not send the email through ...` | Check the internet connection. Some work or school networks block sending mail from apps. |
+| `Not a valid email address` | Check the **To** and **From** fields. Separate several addresses with commas. |
+| `To remember the password, install keyring` | `python -m pip install -U keyring`, or leave **Remember** off. |
+| `Email not sent ... Draft saved instead` | **From** or the app password is empty. Open the `.eml` and send it, or set up the sender (Tab 6, Step 4). |
+| The test email is not in the inbox | Look in the spam folder. |
+| `Merging needs ffmpeg` | Install ffmpeg (setup step 2). |
+
 ### All tabs
 
 | Message | What to do |
 |---|---|
 | `Cannot replace ... Close it in your player` | The `.mp3` is open in a player. Close it and try again. |
-| `... chapter(s) failed` | Run it again. Finished chapters are skipped and the failed ones are retried. |
+| `... chapter(s) failed` / `... note(s) failed` | Run it again. Finished chapters and notes are skipped and the failed ones are retried. |

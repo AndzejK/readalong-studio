@@ -9,7 +9,9 @@ Run the terminal version (Transcribe, Cut, Merge, Split):
     python Transcript-generator-widget.py --cli "C:\\path\\to\\file.mp4"
 
 Tabs: Transcribe, Cut chapters, Merge files, Split audiobook (.m4b chapters -> .mp3 + .srt),
-EPUB to audio (EPUB -> Kokoro speech + .srt; uses epub_to_audio.py from the same folder)
+EPUB to audio (EPUB -> Kokoro speech + .srt; uses epub_to_audio.py from the same folder),
+Notes to audio (Word/PDF/.txt/.md notes -> speech + .srt, optional merge and email summary;
+uses notes_to_audio.py from the same folder)
 """
 import bisect
 import json
@@ -32,6 +34,13 @@ try:
     E2A_ERROR = None
 except Exception as e:      # file missing or broken: the other tabs still work
     e2a, E2A_ERROR = None, f"{type(e).__name__}: {e}"
+
+# The Notes to audio tab uses notes_to_audio.py (same folder), which uses epub_to_audio.py.
+try:
+    import notes_to_audio as n2a
+    N2A_ERROR = None
+except Exception as e:
+    n2a, N2A_ERROR = None, f"{type(e).__name__}: {e}"
 
 # Hide the harmless FP16 warning (we turn FP16 off ourselves below)
 warnings.filterwarnings("ignore", message="FP16 is not supported on CPU")
@@ -1047,8 +1056,8 @@ def run_gui():
 
     root = tk.Tk()
     root.title("readalong-studio")
-    root.geometry("920x760")
-    root.minsize(760, 640)
+    root.geometry("940x840")
+    root.minsize(780, 720)
 
     messages = queue.Queue()
     sys.stdout = sys.stderr = QueueWriter(messages)
@@ -1698,6 +1707,224 @@ def run_gui():
         tab_e.columnconfigure(1, weight=1)
         tab_e.rowconfigure(3, weight=1)
         e_refresh()
+
+    # ---------- Tab 6: Notes to audio (uses notes_to_audio.py) ----------
+    tab_n = ttk.Frame(notebook, padding=10)
+    notebook.add(tab_n, text="Notes to audio")
+
+    if n2a is None:
+        ttk.Label(tab_n, foreground="red", wraplength=760, justify="left",
+                  text="This tab needs notes_to_audio.py and epub_to_audio.py in the same "
+                       f"folder as this script.\nProblem: {N2A_ERROR}").pack(anchor="w")
+    else:
+        saved = n2a.load_settings()
+        n_files = []
+        n_voice = tk.StringVar(value=e2a.DEFAULT_VOICE)
+        n_speed = tk.DoubleVar(value=e2a.DEFAULT_SPEED)
+        n_wpl = tk.IntVar(value=e2a.TTS_WORDS_PER_SUBTITLE)
+        n_format = tk.StringVar(value="mp3")
+        n_numbers = tk.BooleanVar(value=e2a.NUMBERS_TO_WORDS)
+        n_merge = tk.BooleanVar(value=False)
+        n_redo = tk.BooleanVar(value=False)
+        n_email_on = tk.BooleanVar(value=bool(saved.get("email_on", False)))
+        n_attach = tk.BooleanVar(value=False)
+        n_to = tk.StringVar(value=saved.get("to", ""))
+        n_sender = tk.StringVar(value=saved.get("sender", ""))
+        n_password = tk.StringVar()
+        n_remember = tk.BooleanVar(value=False)
+        n_types = [("Notes", "*.docx *.pdf *.txt *.md"), ("All files", "*.*")]
+
+        ttk.Label(tab_n, text="1. Notes: Word (.docx), PDF, .txt or .md. "
+                              "Each note becomes its own audio file.").grid(
+            row=0, column=0, columnspan=2, sticky="w")
+        n_list = tk.Listbox(tab_n, height=5, selectmode="extended", activestyle="none")
+        n_list.grid(row=1, column=0, sticky="nsew", pady=4)
+
+        def n_refresh():
+            n_list.delete(0, "end")
+            for f in n_files:
+                n_list.insert("end", f"{f.name}    ({f.parent})")
+
+        def n_add(paths):
+            try:
+                found = n2a.collect_notes(paths)
+            except USER_ERRORS as e:
+                messagebox.showerror("Problem", str(e))
+                return
+            known = {f.resolve() for f in n_files}
+            n_files.extend(f for f in found if f.resolve() not in known)
+            n_refresh()
+
+        def n_add_files():
+            picked = filedialog.askopenfilenames(filetypes=n_types)
+            if picked:
+                n_add(picked)
+
+        def n_add_folder():
+            folder = filedialog.askdirectory()
+            if folder:
+                n_add([folder])
+
+        def n_remove():
+            for i in sorted(n_list.curselection(), reverse=True):
+                del n_files[i]
+            n_refresh()
+
+        def n_open():
+            if n_files:
+                out = n2a.out_dir_for(n_files[0])
+                open_in_system(out if out.is_dir() else n_files[0].parent)
+
+        n_side = ttk.Frame(tab_n)
+        n_side.grid(row=1, column=1, sticky="n", padx=(8, 0), pady=4)
+        for text, cmd in [("Add files...", n_add_files), ("Add folder...", n_add_folder),
+                          ("Remove", n_remove),
+                          ("Clear", lambda: (n_files.clear(), n_refresh())),
+                          ("Open output folder", n_open)]:
+            ttk.Button(n_side, text=text, command=cmd, width=18).pack(fill="x", pady=1)
+
+        n_opts = ttk.Frame(tab_n)
+        n_opts.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Label(n_opts, text="2. Voice:").pack(side="left")
+        ttk.Combobox(n_opts, textvariable=n_voice, width=12,
+                     values=e2a.ENGLISH_VOICES).pack(side="left", padx=(4, 12))
+        ttk.Label(n_opts, text="Speed:").pack(side="left")
+        ttk.Spinbox(n_opts, from_=0.5, to=2.0, increment=0.05, textvariable=n_speed,
+                    width=5).pack(side="left", padx=(4, 12))
+        ttk.Label(n_opts, text="Words per subtitle (0 = sentence):").pack(side="left")
+        ttk.Spinbox(n_opts, from_=0, to=20, textvariable=n_wpl, width=4).pack(
+            side="left", padx=(4, 12))
+        ttk.Label(n_opts, text="Format:").pack(side="left")
+        ttk.Combobox(n_opts, textvariable=n_format, width=5, state="readonly",
+                     values=["mp3", "wav"]).pack(side="left", padx=(4, 0))
+
+        n_checks = ttk.Frame(tab_n)
+        n_checks.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(n_checks, text="Numbers as words", variable=n_numbers).pack(
+            side="left", padx=(0, 12))
+        ttk.Checkbutton(n_checks, text="Also merge all notes into one file",
+                        variable=n_merge).pack(side="left", padx=(0, 12))
+        ttk.Checkbutton(n_checks, text="Redo finished notes", variable=n_redo).pack(side="left")
+
+        n_mail = ttk.LabelFrame(tab_n, text="3. Email a summary (optional)", padding=6)
+        n_mail.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        n_mail_top = ttk.Frame(n_mail)
+        n_mail_top.grid(row=0, column=0, columnspan=6, sticky="w")
+        ttk.Checkbutton(n_mail_top, text="Email a summary when the audio is done",
+                        variable=n_email_on).pack(side="left", padx=(0, 16))
+        ttk.Checkbutton(n_mail_top, text=f"Attach the audio (up to {n2a.ATTACH_LIMIT_MB} MB)",
+                        variable=n_attach).pack(side="left")
+        ttk.Label(n_mail, text="To:").grid(row=1, column=0, sticky="w", pady=(4, 0))
+        ttk.Entry(n_mail, textvariable=n_to, width=40).grid(
+            row=1, column=1, columnspan=3, sticky="w", padx=4, pady=(4, 0))
+        ttk.Label(n_mail, text="any address; several: a@x.com, b@y.com", foreground="gray").grid(
+            row=1, column=4, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Label(n_mail, text="From (Gmail):").grid(row=2, column=0, sticky="w", pady=(4, 0))
+        ttk.Entry(n_mail, textvariable=n_sender, width=28).grid(
+            row=2, column=1, sticky="w", padx=4, pady=(4, 0))
+        ttk.Label(n_mail, text="App password:").grid(row=2, column=2, sticky="e", pady=(4, 0))
+        ttk.Entry(n_mail, textvariable=n_password, width=20, show="•").grid(
+            row=2, column=3, sticky="w", padx=4, pady=(4, 0))
+        has_keyring = n2a.keyring_available()
+        remember = ttk.Checkbutton(n_mail, variable=n_remember,
+                                   text="Remember on this PC" if has_keyring
+                                   else "Remember (needs keyring)")
+        remember.grid(row=2, column=4, sticky="w", padx=(4, 8), pady=(4, 0))
+        if not has_keyring:
+            remember.state(["disabled"])
+        ttk.Label(n_mail, foreground="gray", wraplength=820, justify="left",
+                  text="Gmail needs an app password, not your normal password (see the README). "
+                       "Leave From and the password empty to save a draft (.eml) instead.").grid(
+            row=3, column=0, columnspan=6, sticky="w", pady=(4, 0))
+
+        def n_voice_speed():
+            voice = n_voice.get().strip()
+            if not voice:
+                raise UserError("Pick a voice.")
+            try:
+                speed = float(n_speed.get())
+                wpl = max(0, int(n_wpl.get()))
+            except (tk.TclError, ValueError):
+                raise UserError("Speed must be a number (0.5 to 2.0) and words per subtitle "
+                                "a whole number.")
+            e2a.check_speed(speed)
+            return voice, speed, wpl
+
+        def n_mail_settings(required):
+            """(to, sender, password) from the window. Saves To and From for next time."""
+            to = n2a.parse_addresses(n_to.get())
+            sender = n_sender.get().strip()
+            if sender:
+                n2a.parse_addresses(sender)
+            if required and not to:
+                raise UserError("Enter the email address to send the summary to.")
+            password = n_password.get().strip() or None
+            if password and n_remember.get() and sender:
+                n2a.remember_password(sender, password)
+            n2a.save_settings(to=n_to.get().strip(), sender=sender,
+                              email_on=bool(n_email_on.get()))
+            return to, sender or None, password
+
+        def n_test_email():
+            try:
+                to, sender, password = n_mail_settings(required=True)
+            except USER_ERRORS as e:
+                messagebox.showerror("Problem", str(e))
+                return
+            start_job(n2a.send_test_email, to, sender, password, needs_ffmpeg=False)
+
+        b = ttk.Button(n_mail, text="Send test email", command=n_test_email)
+        b.grid(row=2, column=5, sticky="w", pady=(4, 0))
+        action_buttons.append(b)
+
+        def on_n_scripts():
+            if not n_files:
+                messagebox.showerror("Problem", "Add your notes first (Add files or Add folder).")
+                return
+            stems = n2a.stems_for(n_files)
+            existing = [f for f in n_files if n2a.script_path_for(f, stems[f]).exists()]
+            overwrite = False
+            if existing:
+                answer = messagebox.askyesnocancel(
+                    "Scripts already exist",
+                    f"{len(existing)} note(s) already have a script, maybe with your edits.\n\n"
+                    "Yes: make them again (your edits are lost)\n"
+                    "No: keep them, make only the missing ones")
+                if answer is None:
+                    return
+                overwrite = answer
+            start_job(n2a.make_scripts, list(n_files), overwrite, needs_ffmpeg=False)
+
+        def on_n_audio():
+            if not n_files:
+                messagebox.showerror("Problem", "Add your notes first (Add files or Add folder).")
+                return
+            try:
+                voice, speed, wpl = n_voice_speed()
+                email_on = n_email_on.get()
+                to, sender, password = n_mail_settings(required=email_on)
+            except USER_ERRORS as e:
+                messagebox.showerror("Problem", str(e))
+                return
+            start_job(n2a.notes_to_audio, list(n_files), voice, speed, n_format.get(),
+                      n_redo.get(), n_numbers.get(), wpl, None, n_merge.get(),
+                      to if email_on else None, sender, password, n_attach.get(),
+                      needs_ffmpeg=False)
+
+        n_buttons = ttk.Frame(tab_n)
+        n_buttons.grid(row=5, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        b = ttk.Button(n_buttons, text="Make scripts (to review)", command=on_n_scripts)
+        b.pack(side="left", padx=(0, 8))
+        action_buttons.append(b)
+        b = ttk.Button(n_buttons, text="Make audio", command=on_n_audio)
+        b.pack(side="left")
+        action_buttons.append(b)
+        ttk.Label(n_buttons, foreground="gray",
+                  text="  Output: <notes folder>\\_notes_audio. Make audio also makes missing "
+                       "scripts; edited scripts are kept.").pack(side="left")
+
+        tab_n.columnconfigure(0, weight=1)
+        tab_n.rowconfigure(1, weight=1)
 
     # ---------- Log ----------
     status = tk.StringVar(value="Ready.")

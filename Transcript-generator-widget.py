@@ -3,7 +3,6 @@ readalong-studio
 
 Run without options to open the window (GUI):
     python Transcript-generator-widget.py
-
 Run the terminal version (Transcribe, Cut, Merge, Split):
     python Transcript-generator-widget.py --cli
     python Transcript-generator-widget.py --cli "C:\\path\\to\\file.mp4"
@@ -54,7 +53,6 @@ MODEL = "small"                # tiny, base, small, medium, large (bigger = slow
 LANGUAGE = "en"
 HIGHLIGHT_COLOR = "#F3F0FF"    # current word in the .srt files (sky blue)
 WORDS_PER_SUBTITLE = 6         # words on each subtitle line in the .srt files
-
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".avi", ".webm"}
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".m4b", ".flac", ".ogg", ".aac"}
 MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
@@ -65,6 +63,10 @@ MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
 #   "srt"   -> audio + its existing .srt -> scrolling transcript video (.mp4). No Whisper.
 #   "plain" -> audio -> .mp4 with a black screen and no text. No Whisper.
 OUTPUT_MODE = "video"
+
+# ---- Long files (too long to transcribe in one go) ----
+PART_HOURS = 2                 # suggested length of each part, in hours
+PARTS_FOLDER_SUFFIX = "_parts" # book.mp3 -> book_parts\
 
 
 def default_font():
@@ -241,7 +243,6 @@ def srt_time(seconds):
 
 def highlighted_srt(segments):
     """Build a word-highlighted .srt, in the same style as Whisper's --highlight_words.
-
     Each subtitle line holds up to WORDS_PER_SUBTITLE words. For every word, one cue
     shows the whole line with that word inside <u>...</u>. Pauses between words get
     a cue without highlighting, so the line stays on screen.
@@ -265,7 +266,6 @@ def highlighted_srt(segments):
                 marked = " ".join(f"<u>{t}</u>" if j == i else t for j, t in enumerate(texts))
                 add(w["start"], w["end"], marked)
                 last = max(last, w["end"])
-
     return "\n".join(f"{n}\n{srt_time(s)} --> {srt_time(e)}\n{t}\n"
                      for n, (s, e, t) in enumerate(blocks, 1))
 
@@ -277,19 +277,15 @@ def make_text_transcript(media):
     log("Transcribing. This is the slowest step. Each sentence appears as it is done.")
     result = model.transcribe(str(media), language=LANGUAGE,
                               word_timestamps=True, fp16=False, verbose=True)
-
     segments = [s for s in result["segments"] if s["text"].strip()]
     if not segments:
         raise UserError(f"No words found in {media.name}.")
-
     # Plain text: one sentence (Whisper segment) per line, easy to read and edit
     txt_file = free_name(media.parent / (media.stem + ".txt"))
     txt_file.write_text("\n".join(s["text"].strip() for s in segments) + "\n", encoding="utf-8")
-
     # Subtitles with word-by-word <u>highlight</u> (for following along in a reader app)
     srt_file = free_name(media.parent / (media.stem + ".srt"))
     srt_file.write_text(highlighted_srt(segments), encoding="utf-8")
-
     log(f"Done: {txt_file}")
     log(f"Done: {srt_file}")
 
@@ -311,7 +307,6 @@ def make_subtitles(media):
         "--max_words_per_line", str(WORDS_PER_SUBTITLE),
         "--output_dir", str(output_dir),
     ], env=UTF8_ENV)
-
     log("Adding color to the subtitles")
     srt_file = output_dir / (media.stem + ".srt")
     text = srt_file.read_text(encoding="utf-8")
@@ -336,7 +331,6 @@ def layout_words(words, font):
         line_width += gap + tw
     if line:
         lines.append(line)
-
     left = (VIDEO_WIDTH - MAX_TEXT_WIDTH) // 2
     laid = []                       # laid[line] = [(word index, x), ...]
     word_line = [0] * len(words)    # which line each word is on
@@ -398,7 +392,6 @@ def read_srt_cues(path):
 
 def words_from_srt(path):
     """Word start times from an .srt, for the transcript video.
-
     Word-highlighted .srt files (Transcript only, Split audiobook, EPUB to audio, Whisper):
     each cue marks one word with <u>...</u> (or <font>), so its start time is exact.
     Plain .srt files: the time of each cue is shared evenly between its words.
@@ -422,7 +415,6 @@ def words_from_srt(path):
         cur["end"] = max(cur["end"], end)
         if idx is not None and idx < len(plain):
             cur["exact"][idx] = start
-
     words, last = [], 0.0
     for g in groups:
         n = len(g["words"])
@@ -507,12 +499,10 @@ def make_plain_video(audio_path):
 def make_transcript_video(audio_path):
     """Turn an audio file into an MP4 with a steady, scrolling transcript."""
     log(f"Making transcript video for: {audio_path.name}")
-
     model = get_model()
     log("Transcribing. This is the slowest step. Each sentence appears as it is done.")
     result = model.transcribe(str(audio_path), language=LANGUAGE,
                               word_timestamps=True, fp16=False, verbose=True)
-
     words = []
     for segment in result["segments"]:
         for w in segment.get("words", []):
@@ -535,7 +525,6 @@ def render_transcript_video(audio_path, words, total_duration):
         font = ImageFont.truetype(FONT_PATH, FONT_SIZE)
     except OSError:
         raise UserError(f"Font not found: {FONT_PATH}. Change FONT_PATH in the script.")
-
     laid, word_line = layout_words(words, font)
     log(f"Layout ready: {len(laid)} lines of text")
     starts = [w["start"] for w in words]
@@ -569,7 +558,6 @@ def render_transcript_video(audio_path, words, total_duration):
             moments.add(t0 + SCROLL_TIME * s / SCROLL_STEPS)
     moments = sorted(m for m in moments if m < total_duration)
     log(f"Drawing {len(moments)} pictures for the video")
-
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp = Path(tmp_dir)
         entries = []
@@ -587,7 +575,6 @@ def render_transcript_video(audio_path, words, total_duration):
                 log(f"Pictures drawn: {n + 1} of {len(moments)} ({(n + 1) * 100 // len(moments)}%)")
         if not entries:
             raise UserError("Could not build any frames.")
-
         list_file = tmp / "frames.txt"
         lines = []
         for img, dur in entries:
@@ -595,7 +582,6 @@ def render_transcript_video(audio_path, words, total_duration):
             lines.append(f"duration {dur:.3f}")
         lines.append(f"file '{entries[-1][0].as_posix()}'")  # ffmpeg needs the last picture again
         list_file.write_text("\n".join(lines), encoding="utf-8")
-
         log("Building the video with ffmpeg")
         run_cmd([
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-stats",
@@ -652,6 +638,89 @@ def transcribe_all(files, mode=None):
             make_transcript_video(media)
         else:
             make_subtitles(media)
+
+
+# =====================================================================
+# Long files: cut into equal parts when there is not enough memory
+# =====================================================================
+def is_memory_error(e):
+    """Whisper/numpy MemoryError, or PyTorch's 'not enough memory' RuntimeError."""
+    return isinstance(e, MemoryError) or (
+        isinstance(e, RuntimeError) and "not enough memory" in str(e).lower())
+
+
+def hours_minutes(seconds):
+    """49923 -> '13 h 52 min'."""
+    m = int(round(seconds / 60))
+    h, m = divmod(m, 60)
+    return f"{h} h {m} min" if h else f"{m} min"
+
+
+def suggested_parts(seconds):
+    """Number of parts of about PART_HOURS each (at least 2)."""
+    return max(2, -(-int(seconds) // int(PART_HOURS * 3600)))
+
+
+def split_into_parts(media, parts):
+    """Cut a file into equal parts, without re-encoding (fast, no quality loss).
+    book.mp3 -> book_parts/book - part 1 of 2.mp3, ... Parts that already exist are kept."""
+    total = media_duration(media)
+    if total <= 0:
+        raise UserError(f"Cannot read the length of {media.name}.")
+    out_dir = media.parent / (media.stem + PARTS_FOLDER_SUFFIX)
+    out_dir.mkdir(exist_ok=True)
+    is_video = media.suffix.lower() in VIDEO_EXTENSIONS
+    ext = ".m4a" if media.suffix.lower() == ".m4b" else media.suffix.lower()
+    length = total / parts
+    made = []
+    for i in range(parts):
+        part = out_dir / f"{media.stem} - part {i + 1} of {parts}{ext}"
+        made.append(part)
+        if part.exists():
+            log(f"  Part {i + 1} of {parts} already exists")
+            continue
+        start = i * length
+        log(f"  Cutting part {i + 1} of {parts} ({fmt_time(start)} to {fmt_time(start + length)})")
+        keep = ["-map", "0", "-c", "copy"] if is_video else ["-vn", "-c:a", "copy"]
+        run_cmd(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                 "-ss", f"{start:.3f}", "-i", str(media), "-t", f"{length:.3f}",
+                 "-map_chapters", "-1", *keep, str(part)])
+    log(f"Parts saved in: {out_dir}")
+    return made
+
+
+def ask_parts_console(name, seconds, suggested):
+    """Terminal version of the question (the window shows a pop-up instead)."""
+    answer = input(f"{name} ({hours_minutes(seconds)}) is too long to transcribe in one go. "
+                   f"Cut it into how many parts? Enter = {suggested}, 0 = stop: ").strip()
+    if not answer:
+        return suggested
+    return int(answer) if answer.isdigit() and int(answer) >= 2 else None
+
+
+def transcribe_or_split(files, mode=None, ask=None):
+    """Like transcribe_all, but if a file is too long for the memory, ask how many
+    equal parts to cut it into, then transcribe each part."""
+    mode = mode or OUTPUT_MODE
+    if mode not in ("text", "video"):          # no Whisper: nothing to split
+        return transcribe_all(files, mode)
+    ask = ask or ask_parts_console
+    for media in files:
+        try:
+            transcribe_all([media], mode)
+        except Exception as e:
+            if not is_memory_error(e):
+                raise
+            seconds = media_duration(media)
+            log(f"Not enough memory for {media.name} ({hours_minutes(seconds)} long)")
+            parts = ask(media.name, seconds, suggested_parts(seconds))
+            if not parts:
+                raise UserError(f"{media.name} is too long to transcribe in one go. "
+                                "Run it again and choose a number of parts, or cut it "
+                                "yourself in Tab 2 or Tab 4.")
+            log(f"Cutting {media.name} into {parts} parts of about "
+                f"{hours_minutes(seconds / parts)}")
+            transcribe_or_split(split_into_parts(media, parts), mode, ask)
 
 
 # =====================================================================
@@ -719,18 +788,15 @@ def cut_chapters(media, wanted, chapters=None):
     missing = [n for n in wanted if n not in chapters]
     if missing:
         raise UserError(f"These chapters are not in the list: {missing}")
-
     is_audio = media.suffix.lower() in AUDIO_EXTENSIONS
     ext = ".mp3" if is_audio else ".mp4"
     name = "_".join(str(n) for n in wanted)
     out_file = free_name(media.parent / f"{media.stem}_chapters_{name}{ext}")
     log(f"Cutting chapters {wanted} from {media.name}")
-
     if is_audio:
         encode = ["-vn", "-c:a", "libmp3lame", "-q:a", "2"]
     else:
         encode = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]
-
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp = Path(tmp_dir)
         part_files = []
@@ -773,7 +839,6 @@ def merge_files(files, out_file=None):
     if len(kinds) > 1:
         raise UserError("Do not mix audio and video files. Merge only audio or only video.")
     is_audio = kinds.pop()
-
     infos = [probe_streams(f) for f in files]
 
     def signature(streams):
@@ -788,11 +853,9 @@ def merge_files(files, out_file=None):
         ext = first.suffix.lower() if same else (".mp3" if is_audio else ".mp4")
         out_file = first.parent / f"{first.stem}_merged{ext}"
     out_file = free_name(out_file)
-
     log(f"Merging {len(files)} files:")
     for n, f in enumerate(files, 1):
         log(f"  {n}. {f.name}")
-
     if same:
         log("All files have the same format: fast join (no re-encoding).")
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -806,7 +869,6 @@ def merge_files(files, out_file=None):
                      *maps, "-c", "copy", str(out_file)])
         log(f"Done: {out_file}")
         return out_file
-
     log("Files have different formats: converting while joining (slower).")
     inputs = []
     for f in files:
@@ -843,7 +905,6 @@ def merge_files(files, out_file=None):
 # =====================================================================
 # Split audiobook: chapters from the file's own metadata -> .mp3 + .srt
 # =====================================================================
-
 def safe_name(text, limit=50):
     """A file name that is valid on Windows and macOS."""
     text = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", text or "").strip()
@@ -871,7 +932,6 @@ def read_chapters(media):
         raise UserError(f"Cannot read {media.name}. Is it a real audio file without DRM?")
     data = json.loads(out.stdout or "{}")
     total = float(data.get("format", {}).get("duration") or 0)
-
     chapters = []
     for i, c in enumerate(data.get("chapters", []), 1):
         start, end = float(c["start_time"]), float(c["end_time"])
@@ -883,7 +943,6 @@ def read_chapters(media):
         if total and chapters[-1]["end"] > total:
             chapters[-1]["end"] = total
         return chapters, "file"
-
     txt = media.parent / CHAPTER_FILE_NAME
     if txt.exists():
         first = txt.read_text(encoding="utf-8-sig").partition("\n")[0]
@@ -1020,7 +1079,7 @@ def run_cli(args):
     elif choice.lower() == "m":
         merge_files(files)
     elif choice.lower() == "t":
-        transcribe_all(files, "text")
+        transcribe_or_split(files, "text")
     elif choice.lower() == "v":
         transcribe_all(files, "srt")
     elif choice.lower() == "p":
@@ -1030,7 +1089,7 @@ def run_cli(args):
         for media in files:
             cut_chapters(media, wanted)
     else:
-        transcribe_all(files, "video")
+        transcribe_or_split(files, "video")
     log("All files finished.")
 
 
@@ -1039,6 +1098,7 @@ def run_cli(args):
 # =====================================================================
 class QueueWriter:
     """Send printed text to the window instead of the terminal."""
+
     def __init__(self, q):
         self.q = q
 
@@ -1052,7 +1112,7 @@ class QueueWriter:
 
 def run_gui():
     import tkinter as tk
-    from tkinter import colorchooser, filedialog, messagebox, ttk
+    from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 
     root = tk.Tk()
     root.title("readalong-studio")
@@ -1063,7 +1123,6 @@ def run_gui():
     sys.stdout = sys.stderr = QueueWriter(messages)
     busy = {"on": False}
     action_buttons = []
-
     media_types = [("Audio and video", " ".join(f"*{e}" for e in sorted(MEDIA_EXTENSIONS))),
                    ("All files", "*.*")]
 
@@ -1114,13 +1173,40 @@ def run_gui():
             pass
         root.after(100, pump_log)
 
+    # "File too long" pop-up. Jobs run in another thread, so they ask the window
+    # (main thread) through this queue and wait for the answer.
+    part_requests = queue.Queue()
+
+    def answer_part_requests():
+        while not part_requests.empty():
+            name, seconds, suggested, reply, done = part_requests.get()
+            try:
+                reply["n"] = simpledialog.askinteger(
+                    "File too long",
+                    f"{name} is {hours_minutes(seconds)} long. That is too long to "
+                    f"transcribe in one go on this computer (not enough memory).\n\n"
+                    f"Cut it into how many equal parts?\n"
+                    f"2 = two halves, 3 = three thirds, and so on.\n"
+                    f"Suggested: {suggested} (about {hours_minutes(seconds / suggested)} each).\n\n"
+                    f"The parts go into a {PARTS_FOLDER_SUFFIX} folder next to the file, "
+                    f"then each part is transcribed.\nCancel = stop.",
+                    initialvalue=suggested, minvalue=2, maxvalue=100, parent=root)
+            finally:
+                done.set()
+        root.after(300, answer_part_requests)
+
+    def ask_parts(name, seconds, suggested):
+        reply, done = {}, threading.Event()
+        part_requests.put((name, seconds, suggested, reply, done))
+        done.wait()
+        return reply.get("n")
+
     notebook = ttk.Notebook(root)
     notebook.pack(fill="both", expand=False, padx=8, pady=(8, 4))
 
     # ---------- Tab 1: Transcribe ----------
     tab_t = ttk.Frame(notebook, padding=10)
     notebook.add(tab_t, text="Transcribe")
-
     t_path = tk.StringVar()
     ttk.Label(tab_t, text="File or folder:").grid(row=0, column=0, sticky="w")
     ttk.Entry(tab_t, textvariable=t_path).grid(row=0, column=1, columnspan=3, sticky="ew", padx=4)
@@ -1189,6 +1275,7 @@ def run_gui():
             if rgb:
                 colors[label] = [int(c) for c in rgb]
                 swatch.config(bg=hex_color(colors[label]))
+
         btn = ttk.Button(color_row, text=label, command=pick)
         btn.pack(side="left", padx=(0, 4))
         swatch.pack(side="left", padx=(0, 16))
@@ -1246,7 +1333,7 @@ def run_gui():
         SPOKEN_COLOR = tuple(colors["Spoken words"])
         UNSPOKEN_COLOR = tuple(colors["Not spoken yet"])
         HIGHLIGHT_COLOR = hex_color(CURRENT_COLOR)
-        start_job(transcribe_all, files, mode_var.get())
+        start_job(transcribe_or_split, files, mode_var.get(), ask_parts)
 
     b = ttk.Button(tab_t, text="Start", command=on_transcribe)
     b.grid(row=7, column=0, columnspan=6, sticky="w", pady=(12, 0))
@@ -1256,7 +1343,6 @@ def run_gui():
     # ---------- Tab 2: Cut chapters ----------
     tab_c = ttk.Frame(notebook, padding=10)
     notebook.add(tab_c, text="Cut chapters")
-
     c_path = tk.StringVar()
     order_var = tk.StringVar()
     template = "# number, start, end   (dot before milliseconds: 01:01:20.250)\n1, 00:00:00, 00:10:00\n"
@@ -1280,14 +1366,12 @@ def run_gui():
     ttk.Label(tab_c, text="Media file:").grid(row=0, column=0, sticky="w")
     ttk.Entry(tab_c, textvariable=c_path).grid(row=0, column=1, sticky="ew", padx=4)
     ttk.Button(tab_c, text="Browse...", command=pick_cut_file).grid(row=0, column=2)
-
     chapter_info = tk.StringVar(value="Pick a file. Its chapters.txt (same folder) is loaded here.")
     ttk.Label(tab_c, textvariable=chapter_info, foreground="gray").grid(
         row=1, column=0, columnspan=3, sticky="w", pady=(8, 2))
     chapter_box = tk.Text(tab_c, height=8, font=("Consolas", 10), undo=True)
     chapter_box.grid(row=2, column=0, columnspan=3, sticky="nsew")
     chapter_box.insert("1.0", template)
-
     ttk.Label(tab_c, text="Chapters to keep, in order:").grid(row=3, column=0, sticky="w", pady=(8, 0))
     ttk.Entry(tab_c, textvariable=order_var, width=20).grid(row=3, column=1, sticky="w", padx=4, pady=(8, 0))
     ttk.Label(tab_c, text="e.g. 4,14,7", foreground="gray").grid(row=3, column=2, sticky="w", pady=(8, 0))
@@ -1322,7 +1406,6 @@ def run_gui():
     tab_m = ttk.Frame(notebook, padding=10)
     notebook.add(tab_m, text="Merge files")
     merge_list = []
-
     ttk.Label(tab_m, text="Files are joined from top to bottom. Use Up/Down to change the order."
               ).grid(row=0, column=0, columnspan=2, sticky="w")
     list_box = tk.Listbox(tab_m, height=8, selectmode="extended", activestyle="none")
@@ -1367,7 +1450,6 @@ def run_gui():
                       ("Sort by name", sort_by_name),
                       ("Clear", lambda: (merge_list.clear(), refresh()))]:
         ttk.Button(side, text=text, command=cmd, width=14).pack(fill="x", pady=1)
-
     ttk.Label(tab_m, foreground="gray",
               text="Same format (e.g. parts of one recording) → fast, no quality loss. "
                    "Different formats → converted (slower).").grid(
@@ -1385,7 +1467,6 @@ def run_gui():
     # ---------- Tab 4: Split audiobook ----------
     tab_s = ttk.Frame(notebook, padding=10)
     notebook.add(tab_s, text="Split audiobook")
-
     s_path = tk.StringVar()
     s_model_var = tk.StringVar(value=MODEL)
     s_lang_var = tk.StringVar(value=LANGUAGE)
@@ -1438,9 +1519,9 @@ def run_gui():
     s_entry.bind("<Return>", s_load)
     ttk.Button(tab_s, text="Browse...", command=s_pick).grid(row=0, column=4)
     ttk.Button(tab_s, text="Open folder", command=s_open).grid(row=0, column=5, padx=(4, 0))
-
     ttk.Label(tab_s, textvariable=s_info, foreground="gray").grid(
         row=1, column=0, columnspan=6, sticky="w", pady=(8, 2))
+
     tree_frame = ttk.Frame(tab_s)
     tree_frame.grid(row=2, column=0, columnspan=6, sticky="nsew")
     tree = ttk.Treeview(tree_frame, columns=("n", "title", "start", "length"),
@@ -1499,7 +1580,6 @@ def run_gui():
     # ---------- Tab 5: EPUB to audio (uses epub_to_audio.py) ----------
     tab_e = ttk.Frame(notebook, padding=10)
     notebook.add(tab_e, text="EPUB to audio")
-
     if e2a is None:
         ttk.Label(tab_e, foreground="red", wraplength=760, justify="left",
                   text="This tab needs epub_to_audio.py in the same folder as this script.\n"
@@ -1515,6 +1595,13 @@ def run_gui():
         e_align = tk.BooleanVar(value=False)
         e_align_model = tk.StringVar(value=e2a.ALIGN_MODEL)
         e_redo = tk.BooleanVar(value=False)
+        # Figure captions: the label shown in the window -> the value for epub_to_audio.py
+        caption_choices = {"Read as is": "read",
+                           "Announce (pause before and after)": "announce",
+                           "Skip": "skip"}
+        caption_default = getattr(e2a, "FIGURE_CAPTIONS", "read")
+        e_captions = tk.StringVar(value=next(
+            (k for k, v in caption_choices.items() if v == caption_default), "Read as is"))
         e_info = tk.StringVar()
 
         def e_folder_path():
@@ -1604,9 +1691,9 @@ def run_gui():
                                                                        pady=(6, 0))
         ttk.Button(tab_e, text="Open folder", command=e_open).grid(row=1, column=5,
                                                                   padx=(4, 0), pady=(6, 0))
-
         ttk.Label(tab_e, textvariable=e_info, foreground="gray").grid(
             row=2, column=0, columnspan=6, sticky="w", pady=(6, 2))
+
         e_list_frame = ttk.Frame(tab_e)
         e_list_frame.grid(row=3, column=0, columnspan=6, sticky="nsew")
         e_list = tk.Listbox(e_list_frame, height=6, selectmode="extended", activestyle="none")
@@ -1641,6 +1728,15 @@ def run_gui():
         ttk.Checkbutton(e_checks, text="Redo finished chapters",
                         variable=e_redo).pack(side="left")
 
+        e_caps = ttk.Frame(tab_e)
+        e_caps.grid(row=6, column=0, columnspan=6, sticky="w", pady=(6, 0))
+        ttk.Label(e_caps, text="Figure captions:").pack(side="left")
+        ttk.Combobox(e_caps, textvariable=e_captions, width=32, state="readonly",
+                     values=list(caption_choices)).pack(side="left", padx=(4, 12))
+        ttk.Label(e_caps, foreground="gray",
+                  text="Lines such as \"Figure 1: ...\" or \"Table 4\". The .txt files are not changed."
+                  ).pack(side="left")
+
         def e_chosen():
             folder = e_folder_path()
             if not folder or not folder.is_dir():
@@ -1669,10 +1765,11 @@ def run_gui():
             except USER_ERRORS as e:
                 messagebox.showerror("Problem", str(e))
                 return
+            captions = caption_choices[e_captions.get()]
 
             def job():
                 made = e2a.make_samples(files[0], [voice], speed, e_format.get(),
-                                        e_numbers.get())
+                                        e_numbers.get(), captions)
                 open_in_system(made[0])            # play it right away
 
             start_job(job, needs_ffmpeg=False)
@@ -1689,11 +1786,12 @@ def run_gui():
                 messagebox.showerror("Problem", "Words per subtitle must be a whole number.")
                 return
             align = e_align_model.get() if e_align.get() else None
+            captions = caption_choices[e_captions.get()]
             start_job(e2a.speak_chapters, files, voice, speed, e_format.get(), None,
-                      e_redo.get(), e_numbers.get(), wpl, align, needs_ffmpeg=False)
+                      e_redo.get(), e_numbers.get(), wpl, align, captions, needs_ffmpeg=False)
 
         e_buttons = ttk.Frame(tab_e)
-        e_buttons.grid(row=6, column=0, columnspan=6, sticky="w", pady=(12, 0))
+        e_buttons.grid(row=7, column=0, columnspan=6, sticky="w", pady=(12, 0))
         b = ttk.Button(e_buttons, text="Play a sample", command=on_sample)
         b.pack(side="left", padx=(0, 8))
         action_buttons.append(b)
@@ -1703,7 +1801,6 @@ def run_gui():
         ttk.Label(e_buttons, foreground="gray",
                   text="  Output: <chapter folder>\\_audio (one audio + one .srt per chapter)"
                   ).pack(side="left")
-
         tab_e.columnconfigure(1, weight=1)
         tab_e.rowconfigure(3, weight=1)
         e_refresh()
@@ -1711,7 +1808,6 @@ def run_gui():
     # ---------- Tab 6: Notes to audio (uses notes_to_audio.py) ----------
     tab_n = ttk.Frame(notebook, padding=10)
     notebook.add(tab_n, text="Notes to audio")
-
     if n2a is None:
         ttk.Label(tab_n, foreground="red", wraplength=760, justify="left",
                   text="This tab needs notes_to_audio.py and epub_to_audio.py in the same "
@@ -1922,7 +2018,6 @@ def run_gui():
         ttk.Label(n_buttons, foreground="gray",
                   text="  Output: <notes folder>\\_notes_audio. Make audio also makes missing "
                        "scripts; edited scripts are kept.").pack(side="left")
-
         tab_n.columnconfigure(0, weight=1)
         tab_n.rowconfigure(1, weight=1)
 
@@ -1946,6 +2041,7 @@ def run_gui():
 
     root.protocol("WM_DELETE_WINDOW", on_close)
     pump_log()
+    answer_part_requests()
     root.mainloop()
 
 

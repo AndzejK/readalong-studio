@@ -80,6 +80,7 @@ Then follow [What You Need First](#what-you-need-first-one-time-only). The Kokor
 | `kokoro-v1.0.onnx`, `voices-v1.0.bin` | In a **`models` folder** next to the scripts, or directly next to them. Needed only for Tabs 5 and 6. |
 | Your audio, video, `.m4b` or `.epub` files | Anywhere. You pick them in the window. |
 | `chapters.txt` | **Next to your media file.** The **Cut chapters** tab loads it from there and saves it there for you. |
+| Parts of a very long file (Tab 1) | **In a new subfolder next to the file**, named after it and ending with `_parts`. For example, `My Book.mp3` → `My Book_parts\`. See [Very long files](#very-long-files). |
 | Split audiobook files (Tab 4) | **In a new subfolder next to your audiobook**, named after it and ending with `_chapters`. For example, `My Book.m4b` → `My Book_chapters\`. |
 | EPUB to audio files (Tab 5) | **In a new subfolder next to your book**, named after it and ending with `_text`. The chapter text goes there, and the audio goes into `_audio` inside it. For example, `My Book.epub` → `My Book_text\_audio\`. |
 | Notes to audio files (Tab 6) | **In a `_notes_audio` subfolder next to your notes.** For example, `Notes\Books to read.docx` → `Notes\_notes_audio\Books to read.mp3`. |
@@ -129,7 +130,7 @@ ls -lh ~/Documents/edu/readalong-studio/models          # 4. Kokoro voice files
 
 > **Note:** Packages are installed **per venv**. A package installed in one venv is not visible in another venv, or in your main Python. If the packages are missing, install them into the venv you will use for this project.
 
-> **Everything ready?** Go straight to **How to Start**.
+> **Everything ready?** Go straight to **[How to Start](#how-to-start)**.
 
 ---
 
@@ -280,6 +281,35 @@ The first run downloads the Whisper model, which can take a few minutes. The two
 
 > **Tip:** To set the default choice, change `OUTPUT_MODE` at the top of the script: `"text"`, `"video"`, `"srt"` or `"plain"`.
 
+### Very long files
+
+Whisper loads the whole file into memory before it starts. A very long file, such as a 14-hour audiobook in one `.mp3`, can stop with `MemoryError: Unable to allocate ...`. A smaller **Model** does not fix this, because the problem is the length of the file.
+
+When this happens, a **File too long** window asks how many equal parts to cut the file into:
+
+- **2** = two halves, **3** = three thirds, and so on. The suggested number gives parts of about 2 hours.
+- The parts are cut without re-encoding (fast, no quality loss) into a new subfolder next to the file. Then each part is transcribed:
+
+  ```
+  Audiobooks\
+  ├── My Book.mp3                    <- your file (not changed)
+  └── My Book_parts\                 <- new subfolder
+      ├── My Book - part 1 of 7.mp3
+      ├── My Book - part 1 of 7.txt
+      ├── My Book - part 1 of 7.srt
+      └── ...
+  ```
+
+- If a part is still too long, you are asked again for that part.
+- **Cancel** stops the job.
+
+Good to know:
+- Parts are cut **by time**, not by sentence, so a word at the start or end of a part can be cut in half.
+- Each part's `.srt` starts at `0:00`, so it matches its own part.
+- Parts that already exist are kept, so a stopped job can continue.
+- It works with **Transcript only**, and with audio in **Transcript video**. Videos in **Transcript video** mode are transcribed by a separate Whisper program, so they show a normal error instead. Cut them first in **Tab 2**.
+- If the audiobook has a chapter list inside (`.m4b`), **Tab 4: Split audiobook** is better: it cuts at the real chapters.
+
 ---
 
 ## Tab 2: Cut chapters
@@ -371,7 +401,7 @@ File names start with the chapter number (`01_`, `02_` ...), so they stay in the
 
 - **Stop and continue:** finished `.mp3` and `.srt` files are skipped. If you close the app or a chapter fails, run it again and it continues where it stopped.
 - **chapters.txt:** the chapter list from the file is also saved as `chapters.txt` next to the audiobook, so you can use it in **Tab 2: Cut chapters**. An existing `chapters.txt` is never overwritten.
-- **No chapter list in the file?** The tab uses the `chapters.txt` next to the audiobook instead (see Tab 2 for the format). If there is neither, a message tells you to create one.
+- **No chapter list in the file?** The tab uses the `chapters.txt` next to the audiobook instead (see Tab 2 for the format). If there is neither, a message tells you to create one. For a long `.mp3` without chapters, you can also use **Tab 1**: see [Very long files](#very-long-files).
 - **One audiobook per folder** is best, because `chapters.txt` belongs to one book.
 - **Whisper takes time:** each chapter is transcribed separately. Try one chapter first and check its `.srt` in your player before you run the whole book.
 - **DRM:** protected files, such as Audible downloads, cannot be read.
@@ -412,10 +442,13 @@ If you already extracted a book earlier (also with the terminal version), click 
 - **Numbers as words:** keep this on. See [Why numbers are turned into words](#why-numbers-are-turned-into-words).
 - **Exact timing with Whisper:** see [How the subtitle timing works](#how-the-subtitle-timing-works). `base` is enough.
 - **Redo finished chapters:** when unticked, chapters that already have both audio and `.srt` are skipped.
+- **Figure captions:** what to do with lines such as `Figure 1: ...` or `Table 4`: **Read as is** (default), **Announce** (a pause before and after), or **Skip**. See [Figure and table captions](#figure-and-table-captions).
 
 ### Step 4: Try a sample
 
 Click **Play a sample**. It reads about 600 characters of the **first selected chapter** (or the first chapter, if none is selected) and opens it in your audio player. Try a few voices and speeds before you make the whole book. Samples are saved in `<book>_text\_samples`.
+
+The sample uses your **Figure captions** choice too.
 
 ### Step 5: Make the audiobook
 
@@ -469,6 +502,33 @@ Good to know:
 - It is used only with **English voices** (`a…` and `b…`).
 - Words that mix letters and digits, such as `MP3` or `3D`, are left as they are.
 - If a number is read the wrong way, write it as words in the `.txt` file yourself.
+
+### Figure and table captions
+
+Pictures, charts and tables are not read, but their caption is often kept as a line of text, for example:
+
+```
+Figure 1: Typical Twenty-Four-Hour Circadian Rhythm (Core Body Temperature)
+```
+
+Read in the middle of a chapter, it can sound out of place. Choose what to do with it in **Figure captions**:
+
+| Choice | What you hear | In the `.srt` |
+|---|---|---|
+| **Read as is** (default) | Read like any other line | Yes |
+| **Announce** | Read with a longer pause before and after, so it stands apart | Yes |
+| **Skip** | Not read | No |
+
+What counts as a caption:
+- A line that starts with *Figure*, *Fig.*, *Table*, *Chart*, *Graph*, *Diagram*, *Illustration*, *Plate*, *Exhibit* or *Map*, followed by a number. For example `Figure 1:`, `Fig. 3.`, `Table 4`, `Figure 1.2 -` or `Chart IV:`.
+- After the number, there must be the end of the line or a `:` `.` `-` `–` `—` mark. So a sentence such as "Figure 2 shows how..." is **read normally**.
+- Lines longer than 200 characters are never treated as captions.
+
+Good to know:
+- The log shows how many captions each chapter has, for example `1 figure/table caption(s): skipped`.
+- **Your `.txt` files are not changed.** To remove only some captions, delete those lines in the `.txt` file instead.
+- Many books describe the figure in the text around it, so **Skip** usually loses nothing.
+- Chapters that are already done are skipped. To hear the new choice in them, tick **Redo finished chapters**.
 
 ### How the subtitle timing works
 
@@ -659,6 +719,8 @@ After you give a file or folder, it asks what to do:
 - Type **m** to merge all the files in the folder, sorted by name.
 - Type **s** to split an audiobook into chapters (all chapters, `.mp3` + `.srt` + `.txt`). The files go to the `<name>_chapters` subfolder.
 
+With **Enter** or **t**, if a file is too long to transcribe in one go, it asks how many parts to cut it into. Press Enter for the suggested number, or type `0` to stop. See [Very long files](#very-long-files).
+
 ### Tab 5: `epub_to_audio.py`
 
 The EPUB tab has its own terminal commands. It does the same work as the window, with the same files and settings. Run the three steps in order:
@@ -683,6 +745,7 @@ python epub_to_audio.py speak "My Book_text" --only 5
 | `--speed X` | sample, speak | Speaking speed from 0.5 to 2.0 (default 1.0) |
 | `--format mp3\|wav` | sample, speak | Output format (default mp3) |
 | `--no-numbers` | sample, speak | Keep digits as they are (subtitles may drift) |
+| `--captions read\|announce\|skip` | sample, speak | Figure and table captions (default `read`). See [Figure and table captions](#figure-and-table-captions) |
 | `--words-per-line N` | speak | Words per subtitle, `0` = whole sentence (default 0) |
 | `--align [MODEL]` | speak | Exact word timing with Whisper (default model `base`) |
 | `--out FOLDER` | extract, speak | Choose a different output folder |
@@ -718,6 +781,7 @@ python epub_to_audio.py speak "My Book_text" --only 5            # one chapter
 python epub_to_audio.py speak "My Book_text" --only 5 6 7        # several chapters
 python epub_to_audio.py speak "My Book_text" --only Prologue 5   # numbers and text together
 python epub_to_audio.py speak "My Book_text"                     # no --only = all chapters
+python epub_to_audio.py speak "My Book_text" --captions skip     # do not read figure captions
 ```
 
 Good to know:
@@ -784,6 +848,10 @@ CURRENT_COLOR = (51, 170, 255)     # sky blue
 UNSPOKEN_COLOR = (70, 80, 100)
 FONT_PATH = r"C:\Windows\Fonts\segoeui.ttf"   # optional: another font
 
+# Very long files (Transcribe tab)
+PART_HOURS = 2                     # suggested length of each part, in hours
+PARTS_FOLDER_SUFFIX = "_parts"     # My Book.mp3 -> My Book_parts
+
 # Split audiobook tab
 SPLIT_BITRATE = "64k"              # .mp3 quality for each chapter
 SPLIT_FOLDER_SUFFIX = "_chapters"  # My Book.m4b -> My Book_chapters
@@ -803,6 +871,8 @@ PAUSE_PARAGRAPH = 0.6           # ... after each paragraph
 PAUSE_HEADING = 1.0             # ... after the chapter title
 MIN_CHAPTER_WORDS = 80          # shorter sections are skipped by Extract
 MP3_BITRATE = "64k"             # mono speech: clear and small
+FIGURE_CAPTIONS = "read"        # "read", "announce" or "skip" for figure/table captions
+PAUSE_CAPTION = 1.0             # seconds of silence before and after an announced caption
 ```
 
 The pauses follow the speed: at speed 0.8, they are a little longer too.
@@ -845,6 +915,8 @@ ATTACH_LIMIT_MB = 20                 # Gmail allows 25 MB per email
 | Message | What to do |
 |---|---|
 | `No words found` | The file has no clear speech, or the **Language** setting is wrong. |
+| `MemoryError: Unable to allocate ...` / **File too long** | The file is too long to transcribe in one go. Choose a number of parts in the pop-up (about 2 hours each). See [Very long files](#very-long-files). |
+| `... is too long to transcribe in one go` | You clicked **Cancel** in the pop-up. Run it again and choose a number of parts, or cut the file first in Tab 2 or Tab 4. |
 | `No subtitles for ...` | **Video from existing .srt** needs `<name>.srt` next to the audio, with the same name. Make one first with **Transcript only**. |
 | `No subtitles found in ...` | The `.srt` is empty or not in the normal `.srt` format. |
 | `No audio files found. This option converts audio files only.` | **Plain MP4** and **Video from existing .srt** work on audio files. Video files are skipped. |
@@ -871,6 +943,8 @@ ATTACH_LIMIT_MB = 20                 # Gmail allows 25 MB per email
 | `Exact timing needs Whisper` | Turn on the venv, then `python -m pip install -U openai-whisper`. |
 | The highlight is a little early or late | Normal for syllable timing. Tick **Exact timing with Whisper** (terminal: `--align`). |
 | A number is read strangely | Write it as words in the chapter `.txt` file, then make that chapter again with **Redo finished chapters**. |
+| A figure caption is read in the middle of the text | Set **Figure captions** to **Announce** or **Skip** (terminal: `--captions`), then make the chapter again with **Redo finished chapters**. |
+| A caption is not found, or a normal line is treated as one | Captions are found by their first word and number (see [Figure and table captions](#figure-and-table-captions)). Edit or delete that line in the chapter `.txt` file. |
 
 ### Tab 6: Notes to audio
 

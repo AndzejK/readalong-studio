@@ -1,6 +1,5 @@
 """
 EPUB to audiobook with Kokoro TTS. Runs offline on Windows and macOS.
-
 Part of readalong-studio. Use it in the terminal (below), or in the window app
 (Transcript-generator-widget.py, tab "EPUB to audio"), which imports this file.
 
@@ -67,6 +66,9 @@ PAUSE_HEADING = 1.0             # ... after the chapter title
 MAX_CHUNK_CHARS = 350           # long sentences are split at , ; : before this
 MIN_CHAPTER_WORDS = 80          # shorter sections (title page, etc.) are skipped
 MP3_BITRATE = "64k"             # mono speech: 64k sounds clean and keeps files small
+FIGURE_CAPTIONS = "read"        # "read", "announce" or "skip" for figure/table captions
+PAUSE_CAPTION = 1.0             # seconds of silence before and after an announced caption
+CAPTION_MODES = ("read", "announce", "skip")
 
 ENGLISH_VOICES = [
     "af_heart", "af_bella", "af_nicole", "af_sarah", "af_sky", "af_nova", "af_river",
@@ -89,7 +91,6 @@ DROP_TAGS = {"script", "style", "sup", "img", "svg", "figure", "figcaption",
 
 
 # ---- Step 1: EPUB -> clean text ----------------------------------------------
-
 class _TextExtractor(HTMLParser):
     """Collects paragraphs and the first heading from one XHTML file."""
 
@@ -232,7 +233,6 @@ def extract_epub(epub, out_dir=None, overwrite=False):
 
 
 # ---- Numbers -> words (so the .srt shows exactly what is spoken) -------------
-
 _ONES = ("zero one two three four five six seven eight nine ten eleven twelve "
          "thirteen fourteen fifteen sixteen seventeen eighteen nineteen").split()
 _TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
@@ -377,8 +377,36 @@ def spoken_text(text):
     return text
 
 
-# ---- Text -> speech chunks --------------------------------------------------
+# ---- Figure and table captions -----------------------------------------------
+# A caption is a short line that starts with a label and a number, such as
+# "Figure 1: Typical Twenty-Four-Hour Circadian Rhythm" or "Table 4". The picture is
+# not in the text, so the caption can sound out of place. A sentence such as
+# "Figure 2 shows how..." is not a caption: after the number there must be the end
+# of the line or a : . - – — mark.
+CAPTION_LINE = re.compile(
+    r"^(?:figure|fig\.|table|chart|graph|diagram|illustration|plate|exhibit|map)"
+    r"\s*(?:\d+|[IVXLC]+\b)(?:[.\-–]\d+)*[a-z]?"
+    r"\s*(?:$|[:.\-–—]\s*\S)", re.I)
+CAPTION_MAX_CHARS = 200        # longer lines are normal paragraphs
 
+
+def is_caption(line):
+    line = line.strip()
+    return len(line) <= CAPTION_MAX_CHARS and bool(CAPTION_LINE.match(line))
+
+
+def check_captions(captions):
+    if captions not in CAPTION_MODES:
+        raise UserError(f"Figure captions must be one of: {', '.join(CAPTION_MODES)}")
+
+
+def count_captions(txt_path):
+    lines = [l.strip() for l in
+             Path(txt_path).read_text(encoding="utf-8-sig").splitlines() if l.strip()]
+    return sum(is_caption(l) for l in lines[1:])
+
+
+# ---- Text -> speech chunks --------------------------------------------------
 ABBREVIATIONS = re.compile(
     r"\b(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e|No|Fig|Vol|Ch)\.$", re.I)
 
@@ -409,25 +437,37 @@ def lang_for(voice):
             "i": "it", "j": "ja", "p": "pt-br", "z": "cmn"}.get(voice[:1], "en-us")
 
 
-def chapter_plan(txt_path, numbers=True, lang="en-us"):
-    """[(text, pause_after_seconds), ...] for one chapter file."""
+def chapter_plan(txt_path, numbers=True, lang="en-us", captions=FIGURE_CAPTIONS):
+    """[(text, pause_after_seconds), ...] for one chapter file.
+    captions: "read" (like any line), "announce" (longer pause around it) or "skip"."""
+    check_captions(captions)
     lines = [l.strip() for l in
              Path(txt_path).read_text(encoding="utf-8-sig").splitlines() if l.strip()]
-    if numbers and lang.startswith("en"):
-        lines = [spoken_text(l) for l in lines]
     if not lines:
         return []
+    # Find captions before numbers become words ("Figure 1" -> "Figure one")
+    caption = [False] + [is_caption(l) for l in lines[1:]]
+    if numbers and lang.startswith("en"):
+        lines = [spoken_text(l) for l in lines]
     plan = [(lines[0], PAUSE_HEADING)]
-    for para in lines[1:]:
+    for para, cap in zip(lines[1:], caption[1:]):
+        if cap and captions == "skip":
+            continue
+        if cap and captions == "announce" and plan:
+            text, pause = plan[-1]
+            plan[-1] = (text, max(pause, PAUSE_CAPTION))      # pause before the caption
         sents = [s for s in split_sentences(para) if re.search(r"\w", s)]
         for i, s in enumerate(sents):
             last = i == len(sents) - 1
-            plan.append((s, PAUSE_PARAGRAPH if last else PAUSE_SENTENCE))
+            if last and cap and captions == "announce":
+                pause = PAUSE_CAPTION                          # pause after the caption
+            else:
+                pause = PAUSE_PARAGRAPH if last else PAUSE_SENTENCE
+            plan.append((s, pause))
     return plan
 
 
 # ---- Kokoro -----------------------------------------------------------------
-
 _kokoro = {}
 
 
@@ -463,7 +503,6 @@ def check_voice(kokoro, voice):
 
 
 # ---- Subtitle timing ----------------------------------------------------------
-
 def _word_weight(word):
     """Rough speaking time of a word: syllables count most, letters a little,
     and a comma or dash adds a short pause."""
@@ -534,7 +573,6 @@ def word_cues(spans, words_per_line=0, aligned=None):
 
 
 # ---- Speaking ---------------------------------------------------------------
-
 def speak_chapter(kokoro, plan, voice, speed, wav_path, srt_path=None,
                   words_per_line=0, align_model=None):
     import numpy as np
@@ -612,9 +650,11 @@ def check_speed(speed):
         raise UserError("Speed must be between 0.5 and 2.0")
 
 
-def make_samples(txt_file, voices, speed=DEFAULT_SPEED, fmt="mp3", numbers=NUMBERS_TO_WORDS):
+def make_samples(txt_file, voices, speed=DEFAULT_SPEED, fmt="mp3", numbers=NUMBERS_TO_WORDS,
+                 captions=FIGURE_CAPTIONS):
     """A short sample of one chapter in each voice. Returns the sample files."""
     check_speed(speed)
+    check_captions(captions)
     kokoro = load_kokoro()
     txt_file = Path(txt_file)
     out_dir = txt_file.parent / "_samples"
@@ -623,7 +663,7 @@ def make_samples(txt_file, voices, speed=DEFAULT_SPEED, fmt="mp3", numbers=NUMBE
     for voice in voices:
         check_voice(kokoro, voice)
         plan, total = [], 0
-        for text, pause in chapter_plan(txt_file, numbers, lang_for(voice)):
+        for text, pause in chapter_plan(txt_file, numbers, lang_for(voice), captions):
             plan.append((text, pause))
             total += len(text)
             if total >= SAMPLE_CHARS:
@@ -639,9 +679,11 @@ def make_samples(txt_file, voices, speed=DEFAULT_SPEED, fmt="mp3", numbers=NUMBE
 
 def speak_chapters(files, voice=DEFAULT_VOICE, speed=DEFAULT_SPEED, fmt="mp3",
                    out_dir=None, overwrite=False, numbers=NUMBERS_TO_WORDS,
-                   words_per_line=TTS_WORDS_PER_SUBTITLE, align_model=None):
+                   words_per_line=TTS_WORDS_PER_SUBTITLE, align_model=None,
+                   captions=FIGURE_CAPTIONS):
     """Audio + word-highlighted .srt for each chapter file."""
     check_speed(speed)
+    check_captions(captions)
     files = [Path(f) for f in files]
     kokoro = load_kokoro()
     check_voice(kokoro, voice)
@@ -657,7 +699,12 @@ def speak_chapters(files, voice=DEFAULT_VOICE, speed=DEFAULT_SPEED, fmt="mp3",
         print(f"[{i}/{len(files)}] {txt.stem}", flush=True)
         wav = out_dir / f"{txt.stem}.wav"
         try:
-            plan = chapter_plan(txt, numbers, lang_for(voice))
+            found = count_captions(txt)
+            if found:
+                how = {"read": "read as is", "announce": "announced with pauses",
+                       "skip": "skipped"}[captions]
+                print(f"    {found} figure/table caption(s): {how}", flush=True)
+            plan = chapter_plan(txt, numbers, lang_for(voice), captions)
             secs = speak_chapter(kokoro, plan, voice, speed, wav, srt,
                                  words_per_line, align_model)
             if fmt == "mp3":
@@ -676,7 +723,6 @@ def speak_chapters(files, voice=DEFAULT_VOICE, speed=DEFAULT_SPEED, fmt="mp3",
 
 
 # ---- Command line -------------------------------------------------------------
-
 def main():
     ap = argparse.ArgumentParser(description="EPUB to audiobook with Kokoro TTS")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -689,6 +735,9 @@ def main():
                        help="chapter numbers or name parts, e.g. 5 7 or Chapter_1")
         p.add_argument("--no-numbers", dest="numbers", action="store_false",
                        default=NUMBERS_TO_WORDS, help="keep digits as they are")
+        p.add_argument("--captions", choices=CAPTION_MODES, default=FIGURE_CAPTIONS,
+                       help="figure/table captions: read as is, announce with pauses, "
+                            "or skip (default %(default)s)")
 
     p = sub.add_parser("extract", help="EPUB -> one clean .txt per chapter")
     p.add_argument("epub")
@@ -719,12 +768,13 @@ def main():
             extract_epub(args.epub, args.out, args.overwrite)
         elif args.cmd == "sample":
             first = chapter_files(args.folder, args.only)[0]
-            made = make_samples(first, args.voices, args.speed, args.format, args.numbers)
+            made = make_samples(first, args.voices, args.speed, args.format, args.numbers,
+                                args.captions)
             print(f"\nListen to the samples in: {made[0].parent}")
         else:
             speak_chapters(chapter_files(args.folder, args.only), args.voice, args.speed,
                            args.format, args.out, args.overwrite, args.numbers,
-                           args.words_per_line, args.align)
+                           args.words_per_line, args.align, args.captions)
             print("Done.")
     except UserError as e:
         sys.exit(f"ERROR: {e}")

@@ -64,6 +64,10 @@ MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
 #   "plain" -> audio -> .mp4 with a black screen and no text. No Whisper.
 OUTPUT_MODE = "video"
 
+# Where the Transcribe tab saves the .txt and .srt files.
+# "" = next to each audio/video file. Or a folder, e.g. r"C:\Users\me\Documents\transcripts"
+TRANSCRIPT_FOLDER = ""
+
 # ---- Long files (too long to transcribe in one go) ----
 PART_HOURS = 2                 # suggested length of each part, in hours
 PARTS_FOLDER_SUFFIX = "_parts" # book.mp3 -> book_parts\
@@ -217,6 +221,30 @@ def hex_color(rgb):
     return "#{:02X}{:02X}{:02X}".format(*rgb)
 
 
+def transcript_dir(media):
+    """Folder for a file's .txt and .srt: TRANSCRIPT_FOLDER, or next to the file."""
+    if TRANSCRIPT_FOLDER:
+        folder = Path(TRANSCRIPT_FOLDER)
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+    return media.parent
+
+
+def check_transcript_folder(raw):
+    """Check a folder typed in the window. "" = next to each file. Returns the text to use."""
+    raw = (raw or "").strip()
+    if not raw:
+        return ""
+    folder = clean_path(raw)
+    if folder.exists() and not folder.is_dir():
+        raise UserError(f"Save .txt/.srt to: {folder} is a file, not a folder.")
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise UserError(f"Cannot create the folder {folder} ({e}).")
+    return str(folder)
+
+
 # =====================================================================
 # Transcripts
 # =====================================================================
@@ -280,11 +308,12 @@ def make_text_transcript(media):
     segments = [s for s in result["segments"] if s["text"].strip()]
     if not segments:
         raise UserError(f"No words found in {media.name}.")
+    out_dir = transcript_dir(media)
     # Plain text: one sentence (Whisper segment) per line, easy to read and edit
-    txt_file = free_name(media.parent / (media.stem + ".txt"))
+    txt_file = free_name(out_dir / (media.stem + ".txt"))
     txt_file.write_text("\n".join(s["text"].strip() for s in segments) + "\n", encoding="utf-8")
     # Subtitles with word-by-word <u>highlight</u> (for following along in a reader app)
-    srt_file = free_name(media.parent / (media.stem + ".srt"))
+    srt_file = free_name(out_dir / (media.stem + ".srt"))
     srt_file.write_text(highlighted_srt(segments), encoding="utf-8")
     log(f"Done: {txt_file}")
     log(f"Done: {srt_file}")
@@ -292,7 +321,7 @@ def make_text_transcript(media):
 
 def make_subtitles(media):
     """Video files: create two .srt files (normal and colored)."""
-    output_dir = media.parent
+    output_dir = transcript_dir(media)
     log(f"Making subtitles for: {media.name}")
     log("Transcribing. Whisper prints each sentence as it finishes.")
     run_cmd([
@@ -313,6 +342,7 @@ def make_subtitles(media):
     text = text.replace("<u>", f'<font color="{HIGHLIGHT_COLOR}">').replace("</u>", "</font>")
     color_file = output_dir / (media.stem + "_color.srt")
     color_file.write_text(text, encoding="utf-8")
+    log(f"Done: {srt_file}")
     log(f"Done: {color_file}")
 
 
@@ -436,10 +466,14 @@ def words_from_srt(path):
 
 
 def find_srt(media):
-    """The .srt next to a media file: <name>.srt, or <name>_color.srt."""
-    for name in (media.stem + ".srt", media.stem + "_color.srt"):
-        if (media.parent / name).is_file():
-            return media.parent / name
+    """The .srt for a media file: <name>.srt or <name>_color.srt, in TRANSCRIPT_FOLDER
+    (if set) or next to the file."""
+    folders = [Path(TRANSCRIPT_FOLDER)] if TRANSCRIPT_FOLDER else []
+    folders.append(media.parent)
+    for folder in folders:
+        for name in (media.stem + ".srt", media.stem + "_color.srt"):
+            if (folder / name).is_file():
+                return folder / name
     return None
 
 
@@ -457,7 +491,7 @@ def media_duration(path):
 def make_video_from_srt(audio_path, srt_path):
     """Audio + its existing .srt -> transcript video. Whisper is not used."""
     log(f"Making transcript video for: {audio_path.name}")
-    log(f"Using the existing subtitles: {srt_path.name} (no transcribing)")
+    log(f"Using the existing subtitles: {srt_path} (no transcribing)")
     words, srt_end = words_from_srt(srt_path)
     total_duration = max(media_duration(audio_path), srt_end)
     log(f"Subtitles read: {len(words)} words, {total_duration:.1f} seconds of audio")
@@ -620,7 +654,8 @@ def transcribe_all(files, mode=None):
                 continue
             srt = find_srt(media)
             if srt is None:
-                msg = (f"No subtitles for {media.name}. Put {media.stem}.srt next to it, "
+                msg = (f"No subtitles for {media.name}. Put {media.stem}.srt next to it "
+                       "(or in the Save .txt/.srt to folder), "
                        "or make one first with 'Transcript only'.")
                 if len(files) == 1:
                     raise UserError(msg)
@@ -1116,8 +1151,8 @@ def run_gui():
 
     root = tk.Tk()
     root.title("readalong-studio")
-    root.geometry("940x840")
-    root.minsize(780, 720)
+    root.geometry("940x880")
+    root.minsize(780, 760)
 
     messages = queue.Queue()
     sys.stdout = sys.stderr = QueueWriter(messages)
@@ -1208,12 +1243,57 @@ def run_gui():
     tab_t = ttk.Frame(notebook, padding=10)
     notebook.add(tab_t, text="Transcribe")
     t_path = tk.StringVar()
-    ttk.Label(tab_t, text="File or folder:").grid(row=0, column=0, sticky="w")
+    # Files picked with File... (one or several). The box then shows a short summary;
+    # if you type or paste a path into the box instead, that path is used.
+    t_picked = {"files": [], "label": None}
+
+    def t_pick_files():
+        picked = filedialog.askopenfilenames(filetypes=media_types)
+        if not picked:
+            return
+        files = [Path(f) for f in picked]
+        if len(files) == 1:
+            t_picked["files"], t_picked["label"] = [], None
+            t_path.set(str(files[0]))
+            return
+        names = ", ".join(f.name for f in files[:3]) + (", ..." if len(files) > 3 else "")
+        label = f"{len(files)} files: {names}"
+        t_picked["files"], t_picked["label"] = files, label
+        t_path.set(label)
+
+    def t_pick_folder():
+        folder = filedialog.askdirectory()
+        if folder:
+            t_picked["files"], t_picked["label"] = [], None
+            t_path.set(folder)
+
+    def t_files():
+        """The files to transcribe: the files picked with File..., or the typed path."""
+        if t_picked["files"] and t_path.get() == t_picked["label"]:
+            missing = [f for f in t_picked["files"] if not f.is_file()]
+            if missing:
+                raise UserError(f"File not found: {missing[0]}")
+            return list(t_picked["files"])
+        return find_media(clean_path(t_path.get()))
+
+    ttk.Label(tab_t, text="File(s) or folder:").grid(row=0, column=0, sticky="w")
     ttk.Entry(tab_t, textvariable=t_path).grid(row=0, column=1, columnspan=3, sticky="ew", padx=4)
-    ttk.Button(tab_t, text="File...", command=lambda: t_path.set(
-        filedialog.askopenfilename(filetypes=media_types) or t_path.get())).grid(row=0, column=4)
-    ttk.Button(tab_t, text="Folder...", command=lambda: t_path.set(
-        filedialog.askdirectory() or t_path.get())).grid(row=0, column=5, padx=(4, 0))
+    ttk.Button(tab_t, text="File(s)...", command=t_pick_files).grid(row=0, column=4)
+    ttk.Button(tab_t, text="Folder...", command=t_pick_folder).grid(row=0, column=5, padx=(4, 0))
+
+    # Where the .txt and .srt files go. Empty = next to each file (TRANSCRIPT_FOLDER default).
+    out_var = tk.StringVar(value=TRANSCRIPT_FOLDER)
+    ttk.Label(tab_t, text="Save .txt/.srt to:").grid(row=1, column=0, sticky="w", pady=(6, 0))
+    t_out_entry = ttk.Entry(tab_t, textvariable=out_var)
+    t_out_entry.grid(row=1, column=1, columnspan=3, sticky="ew", padx=4, pady=(6, 0))
+    t_out_browse = ttk.Button(tab_t, text="Browse...", command=lambda: out_var.set(
+        filedialog.askdirectory() or out_var.get()))
+    t_out_browse.grid(row=1, column=4, pady=(6, 0))
+    t_out_clear = ttk.Button(tab_t, text="Clear", command=lambda: out_var.set(""))
+    t_out_clear.grid(row=1, column=5, padx=(4, 0), pady=(6, 0))
+    ttk.Label(tab_t, foreground="gray",
+              text="Empty = next to each file. Videos (.mp4) are always saved next to the file."
+              ).grid(row=2, column=1, columnspan=5, sticky="w", padx=4)
 
     mode_var = tk.StringVar(value=OUTPUT_MODE)
     model_var = tk.StringVar(value=MODEL)
@@ -1223,7 +1303,7 @@ def run_gui():
     scroll_var = tk.DoubleVar(value=SCROLL_TIME)
 
     mode_box = ttk.Frame(tab_t)
-    mode_box.grid(row=1, column=0, columnspan=6, sticky="w", pady=(10, 0))
+    mode_box.grid(row=3, column=0, columnspan=6, sticky="w", pady=(10, 0))
     mode_row = ttk.Frame(mode_box)
     mode_row.pack(anchor="w")
     ttk.Label(mode_row, text="Make:").pack(side="left", padx=(0, 8))
@@ -1239,33 +1319,33 @@ def run_gui():
     ttk.Radiobutton(mode_row2, text="Plain MP4 (black screen, no text)", value="plain",
                     variable=mode_var).pack(side="left")
 
-    ttk.Label(tab_t, text="Model:").grid(row=2, column=0, sticky="w", pady=(10, 0))
+    ttk.Label(tab_t, text="Model:").grid(row=4, column=0, sticky="w", pady=(10, 0))
     t_model_box = ttk.Combobox(tab_t, textvariable=model_var, width=10, state="readonly",
                                values=["tiny", "base", "small", "medium", "large"])
-    t_model_box.grid(row=2, column=1, sticky="w", padx=4, pady=(10, 0))
-    ttk.Label(tab_t, text="Language:").grid(row=2, column=2, sticky="e", pady=(10, 0))
+    t_model_box.grid(row=4, column=1, sticky="w", padx=4, pady=(10, 0))
+    ttk.Label(tab_t, text="Language:").grid(row=4, column=2, sticky="e", pady=(10, 0))
     t_lang_entry = ttk.Entry(tab_t, textvariable=lang_var, width=6)
-    t_lang_entry.grid(row=2, column=3, sticky="w", padx=4, pady=(10, 0))
+    t_lang_entry.grid(row=4, column=3, sticky="w", padx=4, pady=(10, 0))
 
     # Look settings: only used for the transcript video
     style_widgets = []
-    ttk.Label(tab_t, text="Font size:").grid(row=3, column=0, sticky="w", pady=4)
+    ttk.Label(tab_t, text="Font size:").grid(row=5, column=0, sticky="w", pady=4)
     w = ttk.Spinbox(tab_t, from_=24, to=96, textvariable=size_var, width=6)
-    w.grid(row=3, column=1, sticky="w", padx=4)
+    w.grid(row=5, column=1, sticky="w", padx=4)
     style_widgets.append(w)
-    ttk.Label(tab_t, text="Words per line:").grid(row=3, column=2, sticky="e")
+    ttk.Label(tab_t, text="Words per line:").grid(row=5, column=2, sticky="e")
     w = ttk.Spinbox(tab_t, from_=3, to=15, textvariable=wpl_var, width=6)
-    w.grid(row=3, column=3, sticky="w", padx=4)
+    w.grid(row=5, column=3, sticky="w", padx=4)
     style_widgets.append(w)
-    ttk.Label(tab_t, text="Scroll time (s):").grid(row=4, column=0, sticky="w")
+    ttk.Label(tab_t, text="Scroll time (s):").grid(row=6, column=0, sticky="w")
     w = ttk.Spinbox(tab_t, from_=0.1, to=2.0, increment=0.1, textvariable=scroll_var, width=6)
-    w.grid(row=4, column=1, sticky="w", padx=4)
+    w.grid(row=6, column=1, sticky="w", padx=4)
     style_widgets.append(w)
 
     colors = {"Current word": list(CURRENT_COLOR), "Spoken words": list(SPOKEN_COLOR),
               "Not spoken yet": list(UNSPOKEN_COLOR)}
     color_row = ttk.Frame(tab_t)
-    color_row.grid(row=5, column=0, columnspan=6, sticky="w", pady=(10, 0))
+    color_row.grid(row=7, column=0, columnspan=6, sticky="w", pady=(10, 0))
 
     def make_color_button(label):
         swatch = tk.Label(color_row, width=3, bg=hex_color(colors[label]), relief="solid", bd=1)
@@ -1286,7 +1366,7 @@ def run_gui():
 
     hint = tk.StringVar()
     ttk.Label(tab_t, textvariable=hint, foreground="gray").grid(
-        row=6, column=0, columnspan=6, sticky="w", pady=(10, 0))
+        row=8, column=0, columnspan=6, sticky="w", pady=(10, 0))
 
     def on_mode_change(*_):
         mode = mode_var.get()
@@ -1296,12 +1376,14 @@ def run_gui():
             widget.state(["disabled"] if no_style else ["!disabled"])
         t_model_box.state(["disabled"] if no_whisper else ["!disabled", "readonly"])
         t_lang_entry.state(["disabled"] if no_whisper else ["!disabled"])
+        for widget in (t_out_entry, t_out_browse, t_out_clear):   # Plain MP4 makes no .txt/.srt
+            widget.state(["disabled"] if mode == "plain" else ["!disabled"])
         if mode == "text":
             hint.set("Audio or video → <name>.txt (plain text) and <name>.srt (word-by-word <u>highlight</u>). "
                      "No video is made, so it is much faster.")
         elif mode == "srt":
-            hint.set("Audio + <name>.srt in the same folder → <name>_transcript.mp4. "
-                     "No transcribing, so Model and Language are not used.")
+            hint.set("Audio + <name>.srt (next to it, or in Save .txt/.srt to) → <name>_transcript.mp4. "
+                     "No transcribing.")
         elif mode == "plain":
             hint.set("Audio → <name>_video.mp4 with a black screen and no text. "
                      "No transcribing. Fast. Video files are skipped.")
@@ -1314,9 +1396,10 @@ def run_gui():
 
     def on_transcribe():
         global MODEL, LANGUAGE, FONT_SIZE, LINE_HEIGHT, WORDS_PER_LINE, SCROLL_TIME
-        global CURRENT_COLOR, SPOKEN_COLOR, UNSPOKEN_COLOR, HIGHLIGHT_COLOR
+        global CURRENT_COLOR, SPOKEN_COLOR, UNSPOKEN_COLOR, HIGHLIGHT_COLOR, TRANSCRIPT_FOLDER
         try:
-            files = find_media(clean_path(t_path.get()))
+            files = t_files()
+            out_folder = check_transcript_folder(out_var.get())
             size = int(size_var.get())
             wpl = int(wpl_var.get())
             scroll = float(scroll_var.get())
@@ -1326,6 +1409,7 @@ def run_gui():
         except (tk.TclError, ValueError):
             messagebox.showerror("Problem", "Font size, words per line and scroll time must be numbers.")
             return
+        TRANSCRIPT_FOLDER = out_folder
         MODEL, LANGUAGE = model_var.get(), lang_var.get().strip() or "en"
         FONT_SIZE, LINE_HEIGHT = max(12, size), int(max(12, size) * 1.5)
         WORDS_PER_LINE, SCROLL_TIME = max(1, wpl), max(0.05, scroll)
@@ -1333,10 +1417,12 @@ def run_gui():
         SPOKEN_COLOR = tuple(colors["Spoken words"])
         UNSPOKEN_COLOR = tuple(colors["Not spoken yet"])
         HIGHLIGHT_COLOR = hex_color(CURRENT_COLOR)
+        log(f"{len(files)} file(s) to process. .txt/.srt go to: "
+            f"{out_folder or 'next to each file'}")
         start_job(transcribe_or_split, files, mode_var.get(), ask_parts)
 
     b = ttk.Button(tab_t, text="Start", command=on_transcribe)
-    b.grid(row=7, column=0, columnspan=6, sticky="w", pady=(12, 0))
+    b.grid(row=9, column=0, columnspan=6, sticky="w", pady=(12, 0))
     action_buttons.append(b)
     tab_t.columnconfigure(1, weight=1)
 

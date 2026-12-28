@@ -1551,6 +1551,12 @@ def run_gui():
     tab_m.rowconfigure(1, weight=1)
 
     # ---------- Tab 4: Split audiobook ----------
+    # Find chapters (books without a chapter list inside) uses chapter_finder.py (same folder).
+    try:
+        import chapter_finder as cf
+        cf_error = None
+    except Exception as e:      # file missing or broken: the rest of the tab still works
+        cf, cf_error = None, f"{type(e).__name__}: {e}"
     tab_s = ttk.Frame(notebook, padding=10)
     notebook.add(tab_s, text="Split audiobook")
     s_path = tk.StringVar()
@@ -1558,13 +1564,14 @@ def run_gui():
     s_lang_var = tk.StringVar(value=LANGUAGE)
     s_transcribe_var = tk.BooleanVar(value=True)
     s_redo_var = tk.BooleanVar(value=False)
-    s_state = {"media": None, "chapters": []}
+    s_expected_var = tk.IntVar(value=0)
+    s_find_transcribe_var = tk.BooleanVar(value=False)
+    s_state = {"media": None, "chapters": [], "source": None}
     s_info = tk.StringVar(value="Pick an audiobook (.m4b, .m4a, .mp3). Its chapter list is read "
-                               "from the file.")
-
+                               "from the file. No list inside? Click Find chapters.")
     def s_load(*_):
         tree.delete(*tree.get_children())
-        s_state["media"], s_state["chapters"] = None, []
+        s_state["media"], s_state["chapters"], s_state["source"] = None, [], None
         raw = s_path.get().strip()
         if not raw:
             return
@@ -1573,32 +1580,42 @@ def run_gui():
             media = clean_path(raw)
             if not media.is_file():
                 raise UserError(f"File not found: {media}")
-            chapters, source = read_chapters(media)
         except UserError as e:
             s_info.set(str(e))
             return
-        s_state["media"], s_state["chapters"] = media, chapters
+        s_state["media"] = media        # known even without chapters, for Find chapters
+        try:
+            chapters, source = read_chapters(media)
+        except UserError as e:
+            s_info.set(f"{e} Or click Find chapters." if cf else str(e))
+            return
+        notes = {}
+        if source != "file" and cf:     # titles are kept as comments in chapters.txt
+            notes = cf.titles_from_file(media.parent / CHAPTER_FILE_NAME)
+            for c in chapters:
+                if notes.get(c["n"], ("", ""))[0]:
+                    c["title"] = notes[c["n"]][0]
+        s_state["chapters"], s_state["source"] = chapters, source
         for c in chapters:
+            found = "file" if source == "file" else (notes.get(c["n"], ("", ""))[1]
+                                                     or CHAPTER_FILE_NAME)
             tree.insert("", "end", iid=str(c["n"]), values=(
-                c["n"], c["title"], fmt_time(c["start"]), fmt_time(c["end"] - c["start"])))
+                c["n"], c["title"], fmt_time(c["start"]), fmt_time(c["end"] - c["start"]), found))
         where = "the file's own chapter list" if source == "file" else CHAPTER_FILE_NAME
         s_info.set(f"{len(chapters)} chapters from {where}. Select some, or none for all. "
                    f"Output: {split_folder(media).name}")
-
     def s_pick():
         f = filedialog.askopenfilename(filetypes=[
             ("Audiobooks", "*.m4b *.m4a *.mp3 *.aac *.flac *.ogg *.wav"), ("All files", "*.*")])
         if f:
             s_path.set(f)
             s_load()
-
     def s_open():
         media = s_state["media"]
         if media and split_folder(media).is_dir():
             open_in_system(split_folder(media))
         elif media:
             open_in_system(media.parent)
-
     ttk.Label(tab_s, text="Audiobook:").grid(row=0, column=0, sticky="w")
     s_entry = ttk.Entry(tab_s, textvariable=s_path)
     s_entry.grid(row=0, column=1, columnspan=3, sticky="ew", padx=4)
@@ -1607,20 +1624,19 @@ def run_gui():
     ttk.Button(tab_s, text="Open folder", command=s_open).grid(row=0, column=5, padx=(4, 0))
     ttk.Label(tab_s, textvariable=s_info, foreground="gray").grid(
         row=1, column=0, columnspan=6, sticky="w", pady=(8, 2))
-
     tree_frame = ttk.Frame(tab_s)
     tree_frame.grid(row=2, column=0, columnspan=6, sticky="nsew")
-    tree = ttk.Treeview(tree_frame, columns=("n", "title", "start", "length"),
+    tree = ttk.Treeview(tree_frame, columns=("n", "title", "start", "length", "found"),
                         show="headings", height=7, selectmode="extended")
-    for col, text, width, anchor in [("n", "#", 40, "e"), ("title", "Title", 420, "w"),
-                                     ("start", "Start", 80, "e"), ("length", "Length", 80, "e")]:
+    for col, text, width, anchor in [("n", "#", 40, "e"), ("title", "Title", 380, "w"),
+                                     ("start", "Start", 70, "e"), ("length", "Length", 70, "e"),
+                                     ("found", "Found by", 130, "w")]:
         tree.heading(col, text=text)
         tree.column(col, width=width, anchor=anchor, stretch=(col == "title"))
     tree_scroll = ttk.Scrollbar(tree_frame, command=tree.yview)
     tree.configure(yscrollcommand=tree_scroll.set)
     tree.pack(side="left", fill="both", expand=True)
     tree_scroll.pack(side="right", fill="y")
-
     s_opts = ttk.Frame(tab_s)
     s_opts.grid(row=3, column=0, columnspan=6, sticky="w", pady=(8, 0))
     ttk.Checkbutton(s_opts, text="Transcribe each chapter (.srt + .txt)",
@@ -1632,37 +1648,118 @@ def run_gui():
     ttk.Entry(s_opts, textvariable=s_lang_var, width=5).pack(side="left", padx=(4, 12))
     ttk.Checkbutton(s_opts, text="Redo finished chapters",
                     variable=s_redo_var).pack(side="left")
-
+    # ---- No chapter list inside: find the chapters, check them, then split ----
+    def on_find():
+        global MODEL, LANGUAGE
+        media = s_state["media"]
+        if cf is None:
+            messagebox.showerror("Problem", "Find chapters needs chapter_finder.py in the same "
+                                            f"folder as this script.\nProblem: {cf_error}")
+            return
+        if not media:
+            messagebox.showerror("Problem", "Pick an audiobook first.")
+            return
+        if s_state["source"] == "file":
+            messagebox.showinfo("Already has chapters", "This audiobook has a chapter list "
+                                "inside, so Find chapters is not needed.")
+            return
+        try:
+            expected = max(0, int(s_expected_var.get()))
+        except (tk.TclError, ValueError):
+            messagebox.showerror("Problem", "Chapters expected must be a whole number "
+                                            "(0 = find out).")
+            return
+        txt = media.parent / CHAPTER_FILE_NAME
+        if txt.exists() and not messagebox.askyesno(
+                "Replace chapters.txt?", f"{txt} already exists.\n\nFind the chapters again "
+                f"and replace it? The old file is kept as {cf.BACKUP_NAME}."):
+            return
+        MODEL = s_model_var.get()
+        LANGUAGE = s_lang_var.get().strip() or "en"
+        folders = [TRANSCRIPT_FOLDER] if TRANSCRIPT_FOLDER else []
+        transcribe_first = s_find_transcribe_var.get()
+        def job():
+            try:
+                if transcribe_first and not cf.find_transcripts(media, folders):
+                    log("No transcript of this book yet. Transcribing it first (slow).")
+                    transcribe_or_split([media], "text", ask_parts)
+                chapters, how = cf.find_chapters(media, expected, folders)
+                saved = cf.save_chapters(media, chapters, how, CHAPTER_FILE_NAME)
+            except cf.UserError as e:
+                raise UserError(str(e))
+            log(f"Saved {len(chapters)} chapters to {saved}")
+            log("Check them: select a chapter and click Listen to start. "
+                "Fix a start in Edit chapters.txt, then Reload.")
+            root.after(0, s_load)
+        start_job(job)
+    def s_listen():
+        media, sel = s_state["media"], tree.selection()
+        if cf is None or not media or len(sel) != 1:
+            messagebox.showinfo("Listen to start", "Select one chapter in the table first.")
+            return
+        c = next(c for c in s_state["chapters"] if str(c["n"]) == sel[0])
+        def job():
+            try:
+                clip = cf.make_preview(media, c["start"], c["n"])
+            except cf.UserError as e:
+                raise UserError(str(e))
+            open_in_system(clip)
+        start_job(job)
+    def s_edit():
+        media = s_state["media"]
+        txt = media.parent / CHAPTER_FILE_NAME if media else None
+        if not txt or not txt.exists():
+            messagebox.showinfo("Edit chapters.txt", "There is no chapters.txt next to this "
+                                "audiobook yet. Click Find chapters first.")
+            return
+        open_in_system(txt)
+    s_find = ttk.Frame(tab_s)
+    s_find.grid(row=4, column=0, columnspan=6, sticky="w", pady=(8, 0))
+    b = ttk.Button(s_find, text="Find chapters", command=on_find)
+    b.pack(side="left", padx=(0, 12))
+    action_buttons.append(b)
+    ttk.Label(s_find, text="Chapters expected (0 = find out):").pack(side="left")
+    ttk.Spinbox(s_find, from_=0, to=300, textvariable=s_expected_var, width=5).pack(
+        side="left", padx=(4, 12))
+    ttk.Checkbutton(s_find, text="No transcript yet? Transcribe the book first (slow)",
+                    variable=s_find_transcribe_var).pack(side="left")
+    s_check = ttk.Frame(tab_s)
+    s_check.grid(row=5, column=0, columnspan=6, sticky="w", pady=(6, 0))
+    b = ttk.Button(s_check, text="Listen to start", command=s_listen)
+    b.pack(side="left", padx=(0, 8))
+    action_buttons.append(b)
+    ttk.Button(s_check, text="Edit chapters.txt", command=s_edit).pack(side="left", padx=(0, 8))
+    ttk.Button(s_check, text="Reload", command=s_load).pack(side="left")
+    ttk.Label(s_check, foreground="gray",
+              text="  Found chapters are suggestions: check a few before you split.").pack(
+        side="left")
     def on_split():
         global MODEL, LANGUAGE
         media, chapters = s_state["media"], s_state["chapters"]
         if not media or not chapters:
-            messagebox.showerror("Problem", "Pick an audiobook with chapters first.")
+            messagebox.showerror("Problem", "Pick an audiobook with chapters first. "
+                                            "No chapter list inside? Click Find chapters.")
             return
         chosen = {int(i) for i in tree.selection()}
         if chosen:
             chapters = [c for c in chapters if c["n"] in chosen]
         MODEL = s_model_var.get()
         LANGUAGE = s_lang_var.get().strip() or "en"
-
         def job():
             saved = save_chapter_list(media, s_state["chapters"])
             if saved:
                 log(f"Saved the chapter list to {saved}")
             split_audiobook(media, chapters, s_transcribe_var.get(), s_redo_var.get(),
                             len(s_state["chapters"]))
-
         start_job(job)
-
     b = ttk.Button(tab_s, text="Split into chapters", command=on_split)
-    b.grid(row=4, column=0, columnspan=2, sticky="w", pady=(12, 0))
+    b.grid(row=6, column=0, columnspan=2, sticky="w", pady=(12, 0))
     action_buttons.append(b)
     ttk.Label(tab_s, foreground="gray",
               text="Each chapter → 01_Title.mp3 + 01_Title.srt + 01_Title.txt").grid(
-        row=4, column=2, columnspan=4, sticky="w", pady=(12, 0))
+        row=6, column=2, columnspan=4, sticky="w", pady=(12, 0))
     tab_s.columnconfigure(1, weight=1)
     tab_s.rowconfigure(2, weight=1)
-
     # ---------- Tab 5: EPUB to audio (uses epub_to_audio.py) ----------
     tab_e = ttk.Frame(notebook, padding=10)
     notebook.add(tab_e, text="EPUB to audio")

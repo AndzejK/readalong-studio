@@ -12,7 +12,7 @@ The app (`Transcript-generator-widget.py`) opens a window with six tabs. It work
 | **1. Transcribe**, *Plain MP4* | Converts audio to an MP4 with a black screen and no text. No transcribing. | `<name>_video.mp4` |
 | **2. Cut chapters** | Cuts the chapters you choose and joins them in your order, such as `4,14,7`. | `<name>_chapters_4_14_7.mp4` (or `.mp3`) |
 | **3. Merge files** | Joins several files (chunks) into one, in the order you set. | `<first file>_merged.mp4` (or `.mp3`) |
-| **4. Split audiobook** | Splits an audiobook (`.m4b`) into chapters, using the chapter list stored in the file, then transcribes each chapter with Whisper. | A `<name>_chapters` folder with an `.mp3`, `.srt` and `.txt` for each chapter |
+| **4. Split audiobook** | Splits an audiobook into chapters, then transcribes each chapter with Whisper. Uses the chapter list stored in the file (`.m4b`). No list inside (most `.mp3` files)? **Find chapters** finds them for you. | A `<name>_chapters` folder with an `.mp3`, `.srt` and `.txt` for each chapter |
 | **5. EPUB to audio** | Reads an EPUB book aloud with Kokoro TTS, offline, one chapter at a time. | A `<book>_text\_audio` folder with an `.mp3` and `.srt` for each chapter |
 | **6. Notes to audio** | Reads your notes (Word, PDF, `.txt`, `.md`) aloud with Kokoro, word for word. Tables are read row by row. Optional: merge them into one file and email yourself a summary. | A `_notes_audio` folder next to your notes with a script `.txt`, `.mp3` and `.srt` for each note |
 
@@ -45,6 +45,7 @@ readalong-studio/
 ├── Transcript-generator-widget.py   <- the app: run this to open the window
 ├── epub_to_audio.py                 <- the EPUB engine (Tab 5) + its own terminal commands
 ├── notes_to_audio.py                <- the notes engine (Tab 6) + its own terminal commands
+├── chapter_finder.py                <- Find chapters (Tab 4) + its own terminal command
 ├── pronunciations.txt               <- optional: how to say your own words (Tab 6)
 ├── models/                          <- Kokoro files for Tab 5 (download once, not in Git)
 │   ├── kokoro-v1.0.onnx
@@ -54,9 +55,9 @@ readalong-studio/
 └── README.md
 ```
 
-**Keep `Transcript-generator-widget.py`, `epub_to_audio.py` and `notes_to_audio.py` in the same folder.** The window imports `epub_to_audio.py` for Tab 5 and `notes_to_audio.py` for Tab 6, and Tab 6 uses the voice engine in `epub_to_audio.py`. If one of them is missing, the other tabs still work, and the affected tab shows a message instead.
+**Keep `Transcript-generator-widget.py`, `epub_to_audio.py`, `notes_to_audio.py` and `chapter_finder.py` in the same folder.** The window imports `epub_to_audio.py` for Tab 5 and `notes_to_audio.py` for Tab 6, and Tab 6 uses the voice engine in `epub_to_audio.py`. If one of them is missing, the other tabs still work, and the affected tab shows a message instead. Tab 4 uses `chapter_finder.py` for **Find chapters**. If it is missing, only that button shows a message.
 
-`epub_to_audio.py` and `notes_to_audio.py` also work on their own in the terminal (see [Terminal Version](#terminal-version-no-window)).
+`epub_to_audio.py`, `notes_to_audio.py` and `chapter_finder.py` also work on their own in the terminal (see [Terminal Version](#terminal-version-no-window)).
 
 > **Related repositories:** this app combines [shadow-studio](https://github.com/AndzejK/shadow-studio) (Tabs 1–4) and [epub-to-audio](https://github.com/AndzejK/epub-to-audio) (Tab 5) in one window. Those repositories still exist on their own, but new changes are made here.
 
@@ -79,7 +80,7 @@ Then follow [What You Need First](#what-you-need-first-one-time-only). The Kokor
 | `Transcript-generator-widget.py`, `epub_to_audio.py`, `notes_to_audio.py` | Anywhere, **in the same folder**. You `cd` into this folder to run them. |
 | `kokoro-v1.0.onnx`, `voices-v1.0.bin` | In a **`models` folder** next to the scripts, or directly next to them. Needed only for Tabs 5 and 6. |
 | Your audio, video, `.m4b` or `.epub` files | Anywhere. You pick them in the window. |
-| `chapters.txt` | **Next to your media file.** The **Cut chapters** tab loads it from there and saves it there for you. |
+| `chapters.txt` | **Next to your media file.** The **Cut chapters** tab loads it from there and saves it there for you. **Find chapters** (Tab 4) saves it there too, and keeps the previous one as `chapters_old.txt`. |
 | Parts of a very long file (Tab 1) | **In a new subfolder next to the file**, named after it and ending with `_parts`. For example, `My Book.mp3` → `My Book_parts\`. See [Very long files](#very-long-files). |
 | Split audiobook files (Tab 4) | **In a new subfolder next to your audiobook**, named after it and ending with `_chapters`. For example, `My Book.m4b` → `My Book_chapters\`. |
 | EPUB to audio files (Tab 5) | **In a new subfolder next to your book**, named after it and ending with `_text`. The chapter text goes there, and the audio goes into `_audio` inside it. For example, `My Book.epub` → `My Book_text\_audio\`. |
@@ -308,7 +309,7 @@ Good to know:
 - Each part's `.srt` starts at `0:00`, so it matches its own part.
 - Parts that already exist are kept, so a stopped job can continue.
 - It works with **Transcript only**, and with audio in **Transcript video**. Videos in **Transcript video** mode are transcribed by a separate Whisper program, so they show a normal error instead. Cut them first in **Tab 2**.
-- If the audiobook has a chapter list inside (`.m4b`), **Tab 4: Split audiobook** is better: it cuts at the real chapters.
+- If the audiobook has a chapter list inside (`.m4b`), **Tab 4: Split audiobook** is better: it cuts at the real chapters. No chapter list? Keep the `.srt` files of the parts: **Find chapters** in Tab 4 uses them to find the chapters.
 
 ---
 
@@ -358,18 +359,83 @@ Rules:
 
 ## Tab 4: Split audiobook
 
-Use this for audiobooks (`.m4b`), so you can read along with each chapter in your own player, karaoke style.
+Use this for audiobooks, so you can read along with each chapter in your own player, karaoke style.
 
-An `.m4b` file usually has a **chapter list** inside (chapter titles with start and end times). This tab uses that list to split the book, so the chapters match the book exactly. Nothing is guessed from silence or from the transcript. `.m4a` and `.mp3` files with a chapter list work too.
+An `.m4b` file usually has a **chapter list** inside (chapter titles with start and end times). This tab uses that list, so the chapters match the book exactly. `.m4a` and `.mp3` files with a chapter list work too. No list inside? See [Books without a chapter list](#books-without-a-chapter-list-find-chapters).
 
 1. Click **Browse...** and pick the audiobook.
-   The table shows the chapters found in the file: number, title, start and length.
+   The table shows the chapters: number, title, start, length, and **Found by** (where the chapter start came from).
 2. Select the chapters to make. You can select several with Ctrl or Shift. **If nothing is selected, all chapters are made.**
 3. Choose the settings (optional):
    - **Transcribe each chapter (.srt + .txt):** untick it to get only the `.mp3` files.
    - **Model** and **Language:** the same as in Tab 1.
    - **Redo finished chapters:** when unticked, chapters that are already done are skipped.
 4. Click **Split into chapters**. Click **Open folder** to see the results.
+
+### Books without a chapter list (Find chapters)
+
+Most `.mp3` audiobooks have no chapter list inside. **Find chapters** finds the chapter starts for you and saves them as `chapters.txt` next to the book:
+
+1. **Pauses:** it listens for the quiet parts of the book. This is fast and needs no AI: a few minutes for a long book.
+2. **Transcript:** if the book has a transcript, it looks for the narrator's chapter announcements, such as *Chapter Two*, *Part 3* or *Prologue*. The words after them become the title, for example *Chapter 2. Caffeine, jet lag and melatonin*.
+3. Each chapter start is moved back to the pause just before the announcement, so no word is cut in half.
+
+No transcript, or no announcements in it? Then the **longest pauses** are used instead (pauses of 3 seconds or more, with chapters at least 5 minutes long). This is less exact, and the chapters are named *Chapter 1*, *Chapter 2* and so on.
+
+Steps:
+
+1. Pick the book. The message says it has no chapter list inside.
+2. Optional, but much better: make a transcript first. Either:
+   - use **Tab 1 → Transcript only** on the book (a long book is cut into parts; that is fine, the parts' `.srt` files are used), or
+   - tick **No transcript yet? Transcribe the book first (slow)**. It uses the **Model** box. `tiny` or `base` is enough to hear "Chapter Two".
+3. Optional: **Chapters expected:** the number of chapters, for example from the table of contents. It is used only when there is no transcript: the book is then cut at the longest pauses until it has this many chapters. `0` = find out.
+4. Click **Find chapters**. The table fills in. **Found by** shows how each start was found:
+
+   | Found by | Meaning |
+   |---|---|
+   | transcript + pause | Announcement heard, start moved into the pause before it. Most exact. |
+   | transcript | Announcement heard, but no pause before it. Starts just before the first word. |
+   | pause 4.2 s | No transcript: a pause of 4.2 seconds. Check these. |
+   | start of the book | The first chapter always starts at `0:00`. |
+
+5. **Check a few chapters:** select one and click **Listen to start**. A 25-second clip plays, starting 5 seconds before the chapter, so you hear the end of the last chapter and the start of the new one.
+6. **Fix mistakes:** click **Edit chapters.txt**, change, add or delete lines, save, then click **Reload**.
+   Each line is `number, start, end   # title   [found by]`. The title is used for the file names.
+7. Click **Split into chapters**.
+
+Good to know:
+#### Example: fixing a wrong break
+
+*Thinking in Bets* by Annie Duke has an introduction and 6 chapters, but Find chapters (pauses only) found 8. Line 4 had the shortest pause (3.0 s), and **Listen to start** showed that it began in the middle of a sentence. So it was a pause inside Chapter 2, not a new chapter.
+
+Before:
+
+```
+3, 01:04:02.686, 01:15:52.880 # Chapter 2 - Wanna Bet [pause 3.7 s]
+4, 01:15:52.880, 02:09:59.419 # Chapter 4 [pause 3.0 s]
+5, 02:09:59.419, 03:27:28.137 # Chapter 3 - Bet to Learn [pause 3.8 s]
+```
+
+After:
+
+```
+3, 01:04:02.686, 02:09:59.419 # Chapter 2 - Wanna Bet [pause 3.7 s]
+4, 02:09:59.419, 03:27:28.137 # Chapter 3 - Bet to Learn [pause 3.8 s]
+```
+
+To remove a wrong break:
+1. Delete its line.
+2. Give the line above it the deleted line's **end** time, so there is no gap.
+3. Renumber the lines below it (5 → 4, 6 → 5 ...).
+4. Type the real titles after `#`. They become the file names.
+5. Save, click **Reload**, and check the table.
+
+Tip: the break with the shortest pause is the most likely to be wrong. Check it first.
+- Found chapters are **suggestions**. Pauses inside a chapter (scene breaks, music) or chapters without an announcement can give wrong or missing starts.
+- Words like "chapter two" in the middle of a sentence are ignored: an announcement must start a sentence or come after a pause.
+- If the first chapter starts more than 20 seconds into the book, the part before it becomes its own chapter, **Opening** (credits).
+- Clicking **Find chapters** again replaces `chapters.txt`. The previous one is kept as `chapters_old.txt`.
+- A book that already has a chapter list inside does not need it: Find chapters tells you so.
 
 ### Where the files are saved
 
@@ -401,7 +467,7 @@ File names start with the chapter number (`01_`, `02_` ...), so they stay in the
 
 - **Stop and continue:** finished `.mp3` and `.srt` files are skipped. If you close the app or a chapter fails, run it again and it continues where it stopped.
 - **chapters.txt:** the chapter list from the file is also saved as `chapters.txt` next to the audiobook, so you can use it in **Tab 2: Cut chapters**. An existing `chapters.txt` is never overwritten.
-- **No chapter list in the file?** The tab uses the `chapters.txt` next to the audiobook instead (see Tab 2 for the format). If there is neither, a message tells you to create one. For a long `.mp3` without chapters, you can also use **Tab 1**: see [Very long files](#very-long-files).
+- **No chapter list in the file?** Click **Find chapters** (see [Books without a chapter list](#books-without-a-chapter-list-find-chapters)), or write `chapters.txt` yourself (see Tab 2 for the format).
 - **One audiobook per folder** is best, because `chapters.txt` belongs to one book.
 - **Whisper takes time:** each chapter is transcribed separately. Try one chapter first and check its `.srt` in your player before you run the whole book.
 - **DRM:** protected files, such as Audible downloads, cannot be read.
@@ -721,6 +787,21 @@ After you give a file or folder, it asks what to do:
 
 With **Enter** or **t**, if a file is too long to transcribe in one go, it asks how many parts to cut it into. Press Enter for the suggested number, or type `0` to stop. See [Very long files](#very-long-files).
 
+### Find chapters: `chapter_finder.py`
+
+The same as **Find chapters** in Tab 4. It saves `chapters.txt` next to the book. Then `--cli` with **s** splits it.
+
+```
+python chapter_finder.py "My Book.mp3"
+python chapter_finder.py "My Book.mp3" --expected 24
+python chapter_finder.py "My Book.mp3" --transcripts "C:\Users\me\Documents\transcripts"
+```
+
+| Option | Meaning |
+|---|---|
+| `--expected N` | Number of chapters you expect. Used only when there is no transcript. `0` = find out (default) |
+| `--transcripts FOLDER` | Another folder with the book's `.srt` files (if you set **Save .txt/.srt to** in Tab 1) |
+
 ### Tab 5: `epub_to_audio.py`
 
 The EPUB tab has its own terminal commands. It does the same work as the window, with the same files and settings. Run the three steps in order:
@@ -857,6 +938,24 @@ SPLIT_BITRATE = "64k"              # .mp3 quality for each chapter
 SPLIT_FOLDER_SUFFIX = "_chapters"  # My Book.m4b -> My Book_chapters
 ```
 
+**Find chapters (Tab 4):** at the top of `chapter_finder.py`:
+
+```python
+SILENCE_DB = -35            # quieter than this counts as a pause. Noisy recording: try -30
+MIN_SILENCE = 1.0           # shortest pause that is listed, in seconds
+CHAPTER_SILENCE = 3.0       # no transcript: a pause this long can be a chapter break
+MIN_CHAPTER_MINUTES = 5     # no transcript: chapters are at least this long
+MIN_HEADING_GAP = 60        # two announcements closer than this (s): keep the first
+SNAP_BEFORE = 10.0          # look this far back (s) for the pause to cut in
+LEAD_IN = 0.4               # each chapter starts this much (s) before the first word
+OPENING_MIN = 20            # first chapter later than this (s): the part before it is "Opening"
+TITLE_MAX_WORDS = 8         # words kept after "Chapter Two" as the title
+HEADING_WORDS = ("chapter", "part", "book")    # followed by a number
+SECTION_WORDS = ("prologue", "epilogue", "introduction", ...)   # on their own
+PREVIEW_BEFORE = 5          # Listen to start: seconds before the chapter start
+PREVIEW_LENGTH = 25         # ... and the length of the clip
+```
+
 **Tab 5:** at the top of `epub_to_audio.py`. These are used by both the window and the terminal commands:
 
 ```python
@@ -926,7 +1025,12 @@ ATTACH_LIMIT_MB = 20                 # Gmail allows 25 MB per email
 | `Do not mix audio and video files` | Merge only audio files or only video files. |
 | `... has no sound` | A video without sound cannot be merged with converting. Remove it from the list. |
 | `Font not found` | Change `FONT_PATH` at the top of the script. |
-| `... has no chapter list inside` | The audiobook has no chapters stored in it. Create `chapters.txt` next to it (see Tab 2), then try again. |
+| `... has no chapter list inside` | The audiobook has no chapters stored in it. Click **Find chapters**, or create `chapters.txt` next to it (see Tab 2). |
+| `Find chapters needs chapter_finder.py` | Put `chapter_finder.py` in the same folder as `Transcript-generator-widget.py`. |
+| Find chapters finds too few chapters | Make a transcript first (Tab 1, Transcript only), or set **Chapters expected**. |
+| Find chapters finds too many chapters | With a transcript: delete the wrong lines in `chapters.txt`. Without: set **Chapters expected**, or raise `CHAPTER_SILENCE` in `chapter_finder.py`. |
+| A chapter starts a little too early or late | Select it, click **Listen to start**, then change its start (and the end of the chapter before it) in **Edit chapters.txt**, and click **Reload**. |
+| `Parts without a transcript: ...` | Some parts of a long book have no `.srt` yet. Transcribe them in Tab 1, or add those chapters in `chapters.txt`. |
 | `... chapters.txt in this folder belongs to ...` | The `chapters.txt` was made for another book. Put each audiobook in its own folder. |
 | `Cannot read ... without DRM?` | The file is protected or damaged. Protected audiobooks cannot be split. |
 
